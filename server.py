@@ -12,7 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-VERSION = '3.9.3'
+VERSION = '3.9.4'
 @asynccontextmanager
 async def lifespan(server):
     global http_client
@@ -445,7 +445,7 @@ MAGI_ROLES = {
 }
 MAGI_TIMEOUT = 240
 MAGI_DELAY = 2
-MAGI_OUTPUT_LIMITS = {'groq_high':1024, 'stable':1024, 'groq':512}
+MAGI_OUTPUT_LIMITS = {'groq_high':1024, 'stable':1024, 'groq':768}
 MAGI_TEST_TIMEOUT = 450
 MAGI_TEST_ROUNDS = 5
 MAGI_ROUNDS = 3
