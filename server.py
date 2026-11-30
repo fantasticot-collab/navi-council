@@ -12,7 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-VERSION = '3.9'
+VERSION = '3.9.1'
 @asynccontextmanager
 async def lifespan(server):
     global http_client
@@ -171,7 +171,7 @@ def status_report():
         'nvidia':{'provider':'nvidia','model':NVIDIA_MODEL,'enabled':NVIDIA_ENABLED,'configured':NVIDIA_READY,'timeout':NVIDIA_TIMEOUT}},
         'features':{'review':True,'dual_model':V4_READY,'groq':GROQ_READY,'council':GROQ_READY,'council_high':GROQ_HIGH_READY,
         'nvidia':NVIDIA_READY,'triple':GROQ_READY and NVIDIA_READY,'triple_high':GROQ_HIGH_READY and NVIDIA_READY,
-        'magi':{'chair_round':{'route':'[MAGI_ROUND]','max_rounds_per_test':10,'max_calls_per_round':3,'output_limit':1024,'summary_max_chars':900,'session_cap_enforced_by_chair':True},'route':'[MAGI]','roles':MAGI_ROLES,'timeout':MAGI_TIMEOUT,'inter_call_delay':MAGI_DELAY,'execution':'sequential_calls_independent_round_snapshot','min_rounds':1,'normal_rounds':2,'max_rounds':3,'max_api_attempts':11,'retry':False,'advisers':['nvidia','v4'],'automatic_adviser_calls':True,'endurance':{'route':'[MAGI_TEST]','rounds':10,'timeout':MAGI_TEST_TIMEOUT,'max_api_attempts':30,'stop_on_failure':True}},'dynamic_routes':{'parallel':'[PARALLEL:stable,groq,groq_high,nvidia,v4]','chain':'[CHAIN:nvidia,stable,v4]','models':list(MODEL_REGISTRY),'parallel_timeout':DYNAMIC_PARALLEL_TIMEOUT,'v4_fallback':False},'council_timeout':COUNCIL_TIMEOUT,'chain_routes':CHAIN_ROUTES,'chain_timeout':CHAIN_TIMEOUT,'chain_stage_timeout':CHAIN_STAGE_TIMEOUT,'current_time':enabled('GEMINI_CURRENT_TIME','true'),
+        'magi':{'chair_round':{'route':'[MAGI_ROUND]','max_rounds_per_test':10,'max_calls_per_round':3,'output_limit':1024,'reasoning_effort':{'groq_high':'low','stable':'LOW','groq':'low'},'summary_max_chars':900,'session_cap_enforced_by_chair':True},'route':'[MAGI]','reasoning_effort':'low','roles':MAGI_ROLES,'timeout':MAGI_TIMEOUT,'inter_call_delay':MAGI_DELAY,'execution':'sequential_calls_independent_round_snapshot','min_rounds':1,'normal_rounds':2,'max_rounds':3,'max_api_attempts':11,'retry':False,'advisers':['nvidia','v4'],'automatic_adviser_calls':True,'endurance':{'route':'[MAGI_TEST]','rounds':10,'timeout':MAGI_TEST_TIMEOUT,'max_api_attempts':30,'stop_on_failure':True}},'dynamic_routes':{'parallel':'[PARALLEL:stable,groq,groq_high,nvidia,v4]','chain':'[CHAIN:nvidia,stable,v4]','models':list(MODEL_REGISTRY),'parallel_timeout':DYNAMIC_PARALLEL_TIMEOUT,'v4_fallback':False},'council_timeout':COUNCIL_TIMEOUT,'chain_routes':CHAIN_ROUTES,'chain_timeout':CHAIN_TIMEOUT,'chain_stage_timeout':CHAIN_STAGE_TIMEOUT,'current_time':enabled('GEMINI_CURRENT_TIME','true'),
         'google_search':enabled('GEMINI_GOOGLE_SEARCH'),'url_context':enabled('GEMINI_URL_CONTEXT'),'code_execution':enabled('GEMINI_CODE_EXECUTION')},
         'local_limits': {'v4_daily_limit': V4_DAILY_LIMIT, 'v4_attempts_today': v4_used, 'breaker_threshold': BREAKER_THRESHOLD, 'breaker_cooldown': BREAKER_COOLDOWN, 'breaker_open': {k: v['until'] > asyncio.get_running_loop().time() for k,v in health.items()}},
         'note':'Local configuration only. API connectivity and quotas are not verified.'}
@@ -255,7 +255,7 @@ async def call_model(model, payload, mode, is_v4=False, counter=None, no_retry=F
     except (ValueError,IndexError,TypeError,KeyError,AttributeError):
         return error('Gemini response parsing failed')
 
-async def call_external(question, provider, high=False, counter=None, role_instruction=None, timeout_override=None, output_limit=None):
+async def call_external(question, provider, high=False, counter=None, role_instruction=None, timeout_override=None, output_limit=None, reasoning_effort='medium'):
     name = 'nvidia' if provider == 'nvidia' else 'groq_high' if high else 'groq'
     _, model, ready, seconds, slots, _ = MODEL_REGISTRY[name]
     if timeout_override is not None:
@@ -280,9 +280,9 @@ async def call_external(question, provider, high=False, counter=None, role_instr
     else:
         payload.update(max_completion_tokens=output_limit or 2048,temperature=0.3)
         if model.startswith('openai/gpt-oss-'):
-            payload.update(reasoning_effort='medium',reasoning_format='hidden')
+            payload.update(reasoning_effort=reasoning_effort,reasoning_format='hidden')
         elif model == 'qwen/qwen3.8-27b':
-            payload['reasoning_effort']='medium'
+            payload['reasoning_effort']=reasoning_effort
     async def request():
         async with slots:
             name = 'nvidia' if provider == 'nvidia' else 'groq_high' if high else 'groq'
@@ -487,11 +487,13 @@ async def call_magi(question, endurance=False, chair_round=False):
                 prompt = json.dumps({'original_question':question,'previous_round':previous},ensure_ascii=False)
             if provider == 'gemini':
                 payload, _ = build_payload(prompt, 'review', instruction)
+                if model == 'gemini-3.5-flash-lite':
+                    payload['generationConfig']['thinkingConfig'] = {'thinkingLevel':'LOW'}
                 if chair_round:
                     payload['generationConfig']['maxOutputTokens'] = 1024
                 job = call_model(model, payload, 'review', no_retry=True)
             else:
-                job = call_external(prompt, provider, name == 'groq_high', role_instruction=instruction, output_limit=1024 if chair_round else None)
+                job = call_external(prompt, provider, name == 'groq_high', role_instruction=instruction, output_limit=1024 if chair_round else None, reasoning_effort='low')
             stage_limit = min(seconds, 30)
             result = await bounded_review(job, provider, model, min(stage_limit, remaining))
         return {**result, 'role':title, 'perspective':perspective, 'vote':magi_vote(result)}
@@ -511,7 +513,7 @@ async def call_magi(question, endurance=False, chair_round=False):
         rounds.append({'round':number,'results':results})
         limited.update(n for n,r in results.items() if 'HTTP 429' in r.get('error',''))
         previous = {name:{'role':r['role'],'vote':r['vote'],'answer':str(r.get('answer',''))[:3000] if r['vote'] is not None else None,'error':r.get('error'),'valid':r['vote'] is not None} for name,r in results.items()}
-        reason = ('member_failure' if any(r['vote'] is None for r in results.values()) else 'maximum_rounds' if number == max_rounds else None) if endurance else magi_stop(results, number)
+        reason = ('member_failure' if any(r['vote'] is None for r in results.values()) else 'maximum_rounds' if number == max_rounds else None) if endurance or chair_round else magi_stop(results, number)
         if reason:
             stop_reason = reason
             break
