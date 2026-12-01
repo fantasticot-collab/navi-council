@@ -16,7 +16,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-VERSION = '3.15.1'
+VERSION = '3.15.2'
 @asynccontextmanager
 async def lifespan(server):
     global http_client
@@ -101,7 +101,7 @@ MODEL_REGISTRY = {
 }
 ledger = ContextVar('request_ledger', default=None)
 effort_overrides = ContextVar('effort_overrides', default=None)
-EFFORT_DEFAULTS = {'stable':None,'groq':'medium','groq_high':'medium','nvidia':'medium','v4':'MEDIUM'}
+EFFORT_DEFAULTS = {'stable':None,'groq':'low','groq_high':'medium','nvidia':'medium','v4':'MEDIUM'}
 EFFORT_ALLOWED = {'stable':('MINIMAL','LOW','MEDIUM','HIGH'),'groq':('low','medium','high'),'groq_high':('low','medium','high'),'nvidia':('none','medium','high'),'v4':('MEDIUM',)}
 
 def effort_for(name, default=None):
@@ -291,7 +291,7 @@ async def call_model(model, payload, mode, is_v4=False, counter=None, no_retry=F
     except (ValueError,IndexError,TypeError,KeyError,AttributeError):
         return error('Gemini response parsing failed')
 
-async def call_external(question, provider, high=False, counter=None, role_instruction=None, timeout_override=None, output_limit=None, reasoning_effort='medium', magi_pacing=False):
+async def call_external(question, provider, high=False, counter=None, role_instruction=None, timeout_override=None, output_limit=None, reasoning_effort=None, magi_pacing=False):
     name = 'nvidia' if provider == 'nvidia' else 'groq_high' if high else 'groq'
     _, model, ready, seconds, slots, _ = MODEL_REGISTRY[name]
     if timeout_override is not None:
@@ -595,7 +595,7 @@ async def call_magi(question, endurance=False, chair_round=False):
             payload,_ = build_payload(prompt,'review')
             job = call_model(model,payload,'review',True,no_retry=True)
         else:
-            job = call_external(prompt,provider,output_limit=900,reasoning_effort='medium',magi_pacing=True)
+            job = call_external(prompt,provider,output_limit=900,magi_pacing=True)
         return await bounded_review(job,provider,model,min(seconds+(QWEN_WINDOW if name=='groq' else 0),remaining))
     names = [] if endurance or chair_round else [n for n in ('groq','v4') if n in requested]
     advisers = dict(zip(names,await asyncio.gather(*(adviser(n) for n in names))))
