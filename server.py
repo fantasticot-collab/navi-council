@@ -22,7 +22,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-VERSION = '4.2.9'
+VERSION = '4.3.1'
 @asynccontextmanager
 async def lifespan(server):
     global http_client
@@ -59,12 +59,16 @@ CLOUDFLARE_ACCOUNT_ID = os.getenv('CLOUDFLARE_ACCOUNT_ID', '').strip()
 CLOUDFLARE_ACCOUNT_VALID = bool(re.fullmatch(r'[0-9a-fA-F]{32}', CLOUDFLARE_ACCOUNT_ID))
 CLOUDFLARE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 CLOUDFLARE_URL = f'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_MODEL}' if CLOUDFLARE_ACCOUNT_VALID else ''
+NEW_NVIDIA_IDS = {'lightning': 'nvidia/nemotron-3.5-lightning-30b-a3b', 'bolt': 'nvidia/nemotron-3.5-bolt-e4b', 'nano_omni': 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'gemma': 'google/gemma-4-31b-it', 'diffusiongemma': 'google/diffusiongemma-26b-a4b-it', 'oss20': 'openai/gpt-oss-20b', 'kimi': 'moonshotai/kimi-k3.1-pro', 'glm': 'z-ai/glm-5-3-flash', 'minimax': 'minimaxai/minimax-m3.1-flash', 'step': 'stepfun-ai/step-5-preview', 'muse': 'meta/muse-glimmer-30b', 'deepseek': 'deepseek-ai/deepseek-v4.1-flash'}
+GOOGLE_GEMMA_IDS = {'gemma_google':'gemma-4-31b-it', 'gemma26_google':'gemma-4-26b-a4b-it'}
+NEW_GOOGLE_IDS = {'gemini38':'gemini-3.8-flash', **GOOGLE_GEMMA_IDS}
+NEW_MODELS = (*NEW_NVIDIA_IDS, *NEW_GOOGLE_IDS)
 NVIDIA_EXPERIMENTAL_MODELS = ('mistral', 'inkling')
-EXPERIMENTAL_MODELS = (*NVIDIA_EXPERIMENTAL_MODELS, 'cohere', 'cloudflare')
+EXPERIMENTAL_MODELS = (*NVIDIA_EXPERIMENTAL_MODELS, 'cohere', 'cloudflare', *NEW_MODELS)
 EXPERIMENTAL_IDS = {'mistral':'mistralai/mistral-large-4-1t-a52b',
                     'inkling':'thinkingmachines/inkling-2-small',
                     'cloudflare':CLOUDFLARE_MODEL,
-                    'cohere':'command-a-plus-05-2026'}
+                    'cohere':'command-a-plus-05-2026', **NEW_NVIDIA_IDS, **NEW_GOOGLE_IDS}
 NVIDIA_CHAT_URL = 'https://integrate.api.nvidia.com/v1/chat/completions'
 GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions'
 BASE = 'https://navi-council.onrender.com'
@@ -102,7 +106,7 @@ GROQ_HIGH_READY = GROQ_ENABLED and bool(GROQ_KEY) and GROQ_MODEL_HIGH == 'openai
 NVIDIA_READY = NVIDIA_ENABLED and bool(NVIDIA_KEY) and valid_external(NVIDIA_MODEL)
 NVIDIA_VL_ENABLED = NVIDIA_ENABLED and enabled('NVIDIA_VL_ENABLED', 'true')
 NVIDIA_VL_READY = NVIDIA_VL_ENABLED and bool(NVIDIA_KEY) and valid_external(NVIDIA_VL_MODEL)
-EXPERIMENTAL_ENABLED = {n: (n not in NVIDIA_EXPERIMENTAL_MODELS or NVIDIA_ENABLED) and enabled(n.upper()+'_ENABLED','true') for n in EXPERIMENTAL_MODELS}
+EXPERIMENTAL_ENABLED = {n: (n not in (*NVIDIA_EXPERIMENTAL_MODELS, *NEW_NVIDIA_IDS) or NVIDIA_ENABLED) and enabled(n.upper()+'_ENABLED','true') for n in EXPERIMENTAL_MODELS}
 EXPERIMENTAL_TIMEOUTS = {n: read_timeout(n.upper()+'_TIMEOUT', 60, 5, 120) for n in EXPERIMENTAL_MODELS}
 if not ISSUER.startswith('https://'):
     raise ValueError('Invalid OAuth issuer')
@@ -129,12 +133,15 @@ MODEL_REGISTRY = {
     'groq_high': ('groq', GROQ_MODEL_HIGH, GROQ_HIGH_READY, GROQ_TIMEOUT, groq_high_slots, 'Verify logic and counterexamples'),
     'nvidia': ('nvidia', NVIDIA_MODEL, NVIDIA_READY, NVIDIA_TIMEOUT, nvidia_slots, 'Challenge assumptions and reassess'),
     'nvidia_vl': ('nvidia', NVIDIA_VL_MODEL, NVIDIA_VL_READY, NVIDIA_VL_TIMEOUT, nvidia_vl_slots, 'Super VL text review'),
-    **{n: (n if n in ('cohere','cloudflare') else 'nvidia', EXPERIMENTAL_IDS[n], EXPERIMENTAL_ENABLED[n] and bool((COHERE_KEY and COHERE_HOST_VALID) if n == 'cohere' else (CLOUDFLARE_TOKEN and CLOUDFLARE_ACCOUNT_VALID) if n == 'cloudflare' else NVIDIA_KEY), EXPERIMENTAL_TIMEOUTS[n], asyncio.Semaphore(1), 'Experimental text review') for n in EXPERIMENTAL_MODELS},
+    **{n: ('gemini' if n in NEW_GOOGLE_IDS else n if n in ('cohere','cloudflare') else 'nvidia', EXPERIMENTAL_IDS[n], EXPERIMENTAL_ENABLED[n] and bool((COHERE_KEY and COHERE_HOST_VALID) if n == 'cohere' else (CLOUDFLARE_TOKEN and CLOUDFLARE_ACCOUNT_VALID) if n == 'cloudflare' else KEY if n in NEW_GOOGLE_IDS else NVIDIA_KEY), EXPERIMENTAL_TIMEOUTS[n], asyncio.Semaphore(1), 'Experimental text review') for n in EXPERIMENTAL_MODELS},
 }
 ledger = ContextVar('request_ledger', default=None)
 effort_overrides = ContextVar('effort_overrides', default=None)
 EFFORT_DEFAULTS = {'stable':None,'groq_high':'medium','nvidia':'medium','v4':'MEDIUM','nvidia_vl':'none','mistral':'high','inkling':'low','cloudflare':'default','cohere':'medium'}
 EFFORT_ALLOWED = {'stable':('MINIMAL','LOW','MEDIUM','HIGH'),'groq_high':('low','medium','high'),'nvidia':('none','medium','high'),'v4':('LOW','MEDIUM'),'nvidia_vl':('none','low','high'),'mistral':('none','high'),'inkling':('low','medium','high','xhigh','max'),'cloudflare':('default',),'cohere':tuple(COHERE_BUDGETS)}
+
+EFFORT_DEFAULTS.update({n: 'default' for n in NEW_MODELS})
+EFFORT_ALLOWED.update({n: ('default',) for n in NEW_MODELS})
 
 def effort_for(name, default=None):
     return (effort_overrides.get() or {}).get(name, default if default is not None else EFFORT_DEFAULTS[name])
@@ -312,7 +319,9 @@ async def probe_one(name):
                 headers = {'Authorization':f'Bearer {NVIDIA_KEY if provider == "nvidia" else GROQ_KEY}'}
                 payload = {'model':model,'messages':[{'role':'user','content':'Reply only: OK'}],'stream':False}
                 if provider == 'nvidia':
-                    if name == 'mistral':
+                    if name in NEW_NVIDIA_IDS:
+                        payload.update(max_tokens=1024)
+                    elif name == 'mistral':
                         payload.update(max_tokens=MISTRAL_PROBE_MAX_TOKENS, reasoning_effort=EFFORT_DEFAULTS['mistral'])
                     elif name == 'inkling':
                         payload.update(max_tokens=1024, reasoning_effort='low')
@@ -685,7 +694,7 @@ def status_report():
         'v4':{'model':MODEL_V4 or None,'enabled':V4_ENABLED,'configured':V4_READY,'timeout':V4_TIMEOUT,'fallback':V4_FALLBACK},
         'groq_high':{'provider':'groq','model':GROQ_MODEL_HIGH,'enabled':GROQ_ENABLED,'configured':GROQ_HIGH_READY,'timeout':GROQ_TIMEOUT},
         'nvidia':{'provider':'nvidia','model':NVIDIA_MODEL,'enabled':NVIDIA_ENABLED,'configured':NVIDIA_READY,'timeout':NVIDIA_TIMEOUT},
-        'nvidia_vl':{'provider':'nvidia','model':NVIDIA_VL_MODEL,'enabled':NVIDIA_VL_ENABLED,'configured':NVIDIA_VL_READY,'timeout':NVIDIA_VL_TIMEOUT}, **{n:{'provider':MODEL_REGISTRY[n][0],'model':EXPERIMENTAL_IDS[n],'enabled':EXPERIMENTAL_ENABLED[n],'configured':MODEL_REGISTRY[n][2],'timeout':EXPERIMENTAL_TIMEOUTS[n],'experimental':True,'magi_eligible':True,'magi_reserve':n in MAGI_RESERVES,'magi_primary':n in MAGI_PRIMARY,'magi_auto_select_when_ready':True,'auto_select':False} for n in EXPERIMENTAL_MODELS}},
+        'nvidia_vl':{'provider':'nvidia','model':NVIDIA_VL_MODEL,'enabled':NVIDIA_VL_ENABLED,'configured':NVIDIA_VL_READY,'timeout':NVIDIA_VL_TIMEOUT}, **{n:{'provider':MODEL_REGISTRY[n][0],'model':EXPERIMENTAL_IDS[n],'enabled':EXPERIMENTAL_ENABLED[n],'configured':MODEL_REGISTRY[n][2],'timeout':EXPERIMENTAL_TIMEOUTS[n],'experimental':True,'magi_eligible':n in MAGI_PRIORITY,'magi_reserve':n in MAGI_RESERVES,'magi_primary':n in MAGI_PRIMARY,'magi_auto_select_when_ready':n in MAGI_PRIORITY,'auto_select':False} for n in EXPERIMENTAL_MODELS}},
         'features':{'cloudflare':{'route':'[CLOUDFLARE]','probe':'[PROBE:cloudflare]','account_id_format_valid':CLOUDFLARE_ACCOUNT_VALID,'model_context_tokens':24000,'max_tokens_default':2048,'default_effort':'default','no_retries':True,'no_paid_fallback':True,'free_plan_required':True,'public_non_sensitive_only':True},'cohere':{'route':'[COHERE]','probe':'[PROBE:cohere]','diagnostic_route':'[COHERE_DIAG:com:minimal]','diagnostic_hosts':list(COHERE_HOSTS),'diagnostic_profiles':list(COHERE_DIAG_PROFILES),'configured_host':COHERE_HOST if COHERE_HOST_VALID else 'invalid','host_valid':COHERE_HOST_VALID,'host_env':'COHERE_HOST','diagnostic_fixed_synthetic_only':True,'diagnostic_respects_cooldowns':True,'diagnostic_posts_per_call':1,'redirects_followed':False,'trial_only':True,'thinking_budgets':COHERE_BUDGETS,'default_effort':'medium','max_tokens_default':4096,'max_final_text_target':2048,'no_retries':True,'no_paid_fallback':True,'public_non_sensitive_only':True},'http_error_diagnostics':{'enabled':True,'all_non_success_http':True,'raw_provider_message':False,'safe_classification':True,'health_snapshot':True,'extra_api_calls':False},'health_preflight':{'enabled':True,'health_route':'[HEALTH]','preflight_route':'[PREFLIGHT]','targeted_route':'[PROBE:nvidia]','probe_models':list(PROBE_MODELS),'default_probe_models':list(DEFAULT_PROBE_MODELS),'v4_probe':False,'cache_ttl_seconds':HEALTH_TTL,'probe_timeout_seconds':HEALTH_PROBE_TIMEOUT,'storage':'process_local_memory','automatic_hidden_calls':False,'route_rewrite':False},'experimental':{'models':list(EXPERIMENTAL_MODELS),'explicit_only_except_magi':True,'default_preflight':False,'default_preflight_exceptions':[],'magi_voter':True,'magi_adviser':True,'magi_reserve_only':False,'magi_primary_exceptions':[],'probe_timeout_seconds':EXPERIMENTAL_PROBE_TIMEOUT,'probe_timeouts_by_model':{n:probe_limit(n) for n in EXPERIMENTAL_MODELS},'mistral_probe_effort':EFFORT_DEFAULTS['mistral'],'mistral_probe_max_tokens':MISTRAL_PROBE_MAX_TOKENS,'public_test_data_only':True,'billing_verified':False},'review':True,'dual_model':V4_READY,'council':GROQ_HIGH_READY,'council_high':GROQ_HIGH_READY,
         'nvidia':NVIDIA_READY,'nvidia_vl':NVIDIA_VL_READY,'new_nvidia_media_input':False,'triple':GROQ_HIGH_READY and NVIDIA_READY,'triple_high':GROQ_HIGH_READY and NVIDIA_READY,
         'magi':{'voting':{'choices':list(MAGI_VOTES),'decision_rule':'majority_of_three_resolved_votes','pending_is_not_a_vote':True,'technical_failure_is_not_a_vote':True,'chair_has_no_vote':True,'chair_view_separate':True,'show_philosophy_by_default':False},'partial_review_policy':{'enabled':True,'min_valid_votes_to_continue':2,'max_consecutive_missing_rounds':2,'stop_on_unavailable_member':True,'partial_votes_provisional':True,'adviser_substitution':False},'evidence_handoff':{'enabled':True,'resume_route':'[MAGI_RESUME]','log_route':'[MAGI_LOG]','max_handoffs':MAGI_EVIDENCE_HANDOFFS,'standard_handoffs':MAGI_EVIDENCE_STANDARD,'extension_requires_chair':True,'scope':'per_session_not_per_round','session_ttl_seconds':MAGI_SESSION_TTL,'max_sessions':MAGI_SESSION_LIMIT,'session_storage':'process_local_memory','log_page_chars':MAGI_LOG_CHARS,'active_timeout_seconds':MAGI_TIMEOUT,'server_enforced_session_cap':True,'no_api_calls_while_awaiting_evidence':True,'resume_max_chars':MAGI_RESUME_MAX_CHARS,'prompt_utf8_byte_cap':MAGI_PROMPT_MAX_BYTES,'groq_prompt_utf8_byte_cap':MAGI_GROQ_PROMPT_MAX_BYTES,'cloudflare_prompt_utf8_byte_cap':MAGI_CLOUDFLARE_PROMPT_MAX_BYTES,'cloudflare_vote_completion':'native stop or terminal END_MAGI with measured output below cap when finish reason absent','full_originals_in_log':True,'all_voter_input_check_before_each_round':True},'chair_round':{'route':'[MAGI_ROUND]','max_rounds_per_test':MAGI_TEST_ROUNDS,'max_calls_per_round':3,'output_limits':MAGI_OUTPUT_LIMITS,'nvidia_magi_timeout':120,'reasoning_effort':MAGI_REASONING,'input_max_chars':12000,'summary_required':False,'recommended_route':'[MAGI]','session_cap_enforced_by_chair':True},'route':'[MAGI]','legacy_v4_route':'[MAGI_V4] (explicit non-voting V4 review)','output_limits':MAGI_OUTPUT_LIMITS,'reasoning_effort':MAGI_REASONING,'roles':{MAGI_ROLES[k][0]:MAGI_ROLES[k][1] for k in MAGI_ROLE_SLOTS},'philosophy':{MAGI_ROLES[k][0]:MAGI_PHILOSOPHY[k][0] for k in MAGI_ROLE_SLOTS},'selection':{'mode':'completion_aware_ready_at_session_start','capacity_policy':'observed_rate_headroom_recent_valid_rounds_and_panel_history_then_provisional_performance','history':'last_30_rounds_per_model_process_local','context_window':'unknown_unless_verified','no_extra_api_calls':True,'priority':list(MAGI_PRIORITY),'primary':list(MAGI_PRIMARY),'reserves':list(MAGI_RESERVES),'reserve_policy':'primary_first_recent_ready_local_quota_public_non_sensitive_only','reserve_public_prefix':'[MAGI_PUBLIC]','public_attestation_required':True,'priority_is_provisional':True,'explicit_route':'[MAGI:nvidia,groq_high,nvidia_vl]','v4_auto_select':False,'adviser_only_models':list(MAGI_ADVISER_ONLY),'freeze_during_session':True,'hidden_probes':False,'role_assignment':{'automatic':'weighted_permutation','explicit':'preserve_order','weights':MAGI_ROLE_WEIGHTS,'weight_range':[0.25,4],'vote_weights':'equal','env':'MAGI_ROLE_WEIGHTS','default':'uniform','automatic_learning':False}},'timeout':MAGI_TIMEOUT,'inter_call_delay':MAGI_DELAY,'execution':'parallel_independent_round_snapshot','question_sharing':'verbatim','peer_answer_sharing':'verbatim_when_within_budget_else_marked_excerpt','chair_summary_required':False,'min_rounds':1,'normal_rounds':2,'max_rounds':MAGI_ROUNDS,'max_api_attempts':3*MAGI_ROUNDS+2,'retry':False,'advisers':[n for n in MODEL_REGISTRY if n in (*MAGI_PRIORITY,*MAGI_ADVISER_ONLY)],'adviser_selection':'non_voters_ready_capacity_ranked_max_two; V4 explicit request only','automatic_adviser_calls':True,'endurance':{'route':'[MAGI_TEST]','rounds':MAGI_TEST_ROUNDS,'timeout':MAGI_TEST_TIMEOUT,'max_api_attempts':3*MAGI_TEST_ROUNDS,'stop_on_failure':True}},'dynamic_routes':{'effort_defaults':EFFORT_DEFAULTS,'effort_allowed':EFFORT_ALLOWED,'effort_prefix':'[EFFORT:stable=LOW,nvidia=medium]','parallel':'[PARALLEL:stable,groq_high,nvidia,nvidia_vl,v4]','chain':'[CHAIN:nvidia,stable,v4]','models':list(MODEL_REGISTRY),'parallel_timeout':DYNAMIC_PARALLEL_TIMEOUT,'v4_fallback':False},'fixed_parallel_routes':{'council':['stable','groq_high'],'council_high':['v4' if V4_READY else 'stable','groq_high'],'triple':['stable','groq_high','nvidia'],'triple_high':['stable','groq_high','nvidia']},'council_timeout':COUNCIL_TIMEOUT,'chain_routes':CHAIN_ROUTES,'chain_role_plans':CHAIN_ROLE_PLANS,'chain_timeout':CHAIN_TIMEOUT,'chain_stage_timeout':CHAIN_STAGE_TIMEOUT,'timeout_policy':{'fixed_parallel_ceiling':COUNCIL_TIMEOUT,'dynamic_parallel_by_model':{n:min(MODEL_REGISTRY[n][3],DYNAMIC_PARALLEL_TIMEOUT) for n in MODEL_REGISTRY},'chain_stage_by_model':{n:chain_stage_limit(n) for n in MODEL_REGISTRY},'chain_global_deadline':CHAIN_TIMEOUT,'chain_stage_timeout_is_fast_model_baseline':True,'chain_min_start_seconds':CHAIN_MIN_START_SECONDS},'chain_handoff':{'per_review_max_retained_chars':CHAIN_REVIEW_MAX_CHARS,'history_extra_utf8_bytes':CHAIN_HISTORY_MAX_BYTES,'head_tail_excerpts':True,'omissions_reported':True,'original_question_verbatim':True,'last_successful_answer_full':True,'cloudflare_byte_budget':True},'magi_header_policy':'managed: three nonblank headers; unmanaged: two nonblank headers; whitespace only tolerance; exact semantic tokens','current_time':enabled('GEMINI_CURRENT_TIME','true'),
@@ -739,14 +748,26 @@ def parse_response(data, model, mode):
     result['tool_evidence'] = {'search':bool(grounding and grounding.get('groundingChunks')),'url':any(i.get('urlRetrievalStatus')=='URL_RETRIEVAL_STATUS_SUCCESS' for i in (url_metadata or {}).get('urlMetadata',[])),'code':any(i.get('outcome')=='OUTCOME_OK' for i in execution)}
     return result
 
-async def call_model(model, payload, mode, is_v4=False, counter=None, no_retry=False):
-    _, _, _, seconds, slots, _ = MODEL_REGISTRY['v4' if is_v4 else 'stable']
+async def call_model(model, payload, mode, is_v4=False, counter=None, no_retry=False, model_key=None):
+    name = model_key or ('v4' if is_v4 else 'stable')
+    _, _, ready, seconds, slots, _ = MODEL_REGISTRY[name]
+    if not ready:
+        return {'error':'Model unavailable','provider':'gemini','model':model}
+    if name in NEW_GOOGLE_IDS:
+        no_retry = True
     if mode == 'video':
         seconds = VIDEO_TIMEOUT
-    name = 'v4' if is_v4 else 'stable'
     payload = {**payload, 'generationConfig':dict(payload.get('generationConfig',{}))}
+    if name in GOOGLE_GEMMA_IDS:
+        # Keep instructions in user content for Gemma endpoint compatibility.
+        instruction = payload.pop('systemInstruction', {})
+        prefix = '\n'.join(p.get('text', '') for p in instruction.get('parts', []))
+        if prefix:
+            payload['contents'] = [{'role':'user','parts':[{'text':prefix}]}] + payload.get('contents', [])
+            # Merge into one user turn.
+            payload['contents'] = [{'role':'user','parts':[p for c in payload['contents'] for p in c.get('parts', [])]}]
     effort = effort_for(name)
-    if effort is not None:
+    if effort not in (None, 'default'):
         payload['generationConfig']['thinkingConfig'] = {'thinkingLevel':effort}
         payload['generationConfig']['maxOutputTokens'] = max(8192,payload['generationConfig'].get('maxOutputTokens',0))
     attempts = 1 if is_v4 or no_retry else 2
@@ -755,7 +776,6 @@ async def call_model(model, payload, mode, is_v4=False, counter=None, no_retry=F
         return {'provider':'gemini','model':model,'mode':mode,'error':message,'elapsed_seconds':round(asyncio.get_running_loop().time()-started,2)}
     async def request():
         async with slots:
-            name = 'v4' if is_v4 else 'stable'
             timeout = httpx.Timeout(connect=10.,read=float(seconds),write=15.,pool=10.)
             for attempt in range(attempts):
                 response = await post_model(name, f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', headers={'x-goog-api-key':KEY}, payload=payload, timeout=timeout, counter=counter)
@@ -892,7 +912,9 @@ async def call_external(question, provider, *, counter=None, role_instruction=No
     payload = {'model':model,'messages':[{'role':'system','content':instruction},{'role':'user','content':question}],'stream':False}
     reasoning_effort = effort_for(name, reasoning_effort)
     if provider == 'nvidia':
-        if name in ('mistral','inkling'):
+        if name in NEW_NVIDIA_IDS:
+            payload.update(max_tokens=output_limit or 4096)
+        elif name in ('mistral','inkling'):
             payload.update(max_tokens=output_limit or 4096,temperature=0.5,reasoning_effort=reasoning_effort)
         elif name == 'nvidia_vl':
             payload.update(max_tokens=output_limit or 4096,temperature=1,top_p=0.95,reasoning_effort=reasoning_effort)
@@ -1100,7 +1122,7 @@ async def call_chain(question, route, members=None):
             else:
                 if provider == 'gemini':
                     payload, _ = build_payload(prompt, 'review', instruction)
-                    job = call_model(model, payload, 'review', name == 'v4', counter)
+                    job = call_model(model, payload, 'review', name == 'v4', counter, model_key=name)
                 else:
                     job = call_external(prompt, provider, counter=counter, role_instruction=instruction, model_key=name)
                 result = await bounded_review(job, provider, model, stage_budget, label='Chain')
@@ -1147,7 +1169,7 @@ async def call_dynamic_parallel(question, members):
             payload, error = build_payload(question, 'review')
             if error:
                 return {'provider':provider,'model':model,'error':error}
-            job = call_model(model,payload,'review',name=='v4')
+            job = call_model(model,payload,'review',name=='v4',model_key=name)
         else:
             job = call_external(question,provider,model_key=name)
         return await bounded_review(job,provider,model,min(seconds,DYNAMIC_PARALLEL_TIMEOUT),label='Parallel')
@@ -2300,6 +2322,9 @@ async def dispatch(question: str) -> dict:
         return await call_chain(question, route)
     if route == 'groq_high':
         return await call_external(question,'groq')
+    if route in NEW_GOOGLE_IDS:
+        payload, error = build_payload(question, 'review')
+        return await call_model(NEW_GOOGLE_IDS[route], payload, 'review', model_key=route)
     if route in ('nvidia','nvidia_vl',*EXPERIMENTAL_MODELS):
         return await call_external(question,MODEL_REGISTRY[route][0],model_key=route)
     payload,error = build_payload(question,mode)
