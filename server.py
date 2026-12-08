@@ -22,7 +22,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-VERSION = '4.3.4'
+VERSION = '4.3.5'
 @asynccontextmanager
 async def lifespan(server):
     global http_client
@@ -61,7 +61,7 @@ CLOUDFLARE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 CLOUDFLARE_URL = f'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_MODEL}' if CLOUDFLARE_ACCOUNT_VALID else ''
 NEW_NVIDIA_IDS = {'lightning': 'nvidia/nemotron-3.5-lightning-30b-a3b', 'bolt': 'nvidia/nemotron-3.5-bolt-e4b', 'nano_omni': 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'minimax': 'minimaxai/minimax-m3.1-flash', 'step': 'stepfun-ai/step-5-preview', 'laguna': 'poolside/laguna-xs-2.1'}
 # Retired NVIDIA routes after the 2026-12-08 audition (404/410). Never fall through to Gemini.
-RETIRED_MODELS = ('gemma', 'diffusiongemma', 'oss20', 'glm', 'muse', 'deepseek', 'kimi')
+RETIRED_MODELS = ('gemma', 'diffusiongemma', 'oss20', 'glm', 'muse', 'deepseek', 'kimi', 'content_safety')
 NEW_GROQ_IDS = {'oss20_groq':'openai/gpt-oss-20b'}
 GOOGLE_GEMMA_IDS = {'gemma_google':'gemma-4-31b-it', 'gemma26_google':'gemma-4-26b-a4b-it'}
 NEW_GOOGLE_IDS = {'gemini38':'gemini-3.8-flash', **GOOGLE_GEMMA_IDS}
@@ -2100,7 +2100,6 @@ SPECIALISTS = {
     'rerank1': ('nvidia/nemotron-3.5-rerank-1b','rerank'),
     'rerank8': ('nvidia/nemotron-3.5-rerank-8b','rerank'),
     'translate': ('nvidia/riva-translate-4b-instruct-v2','translate'),
-    'content_safety': ('nvidia/nemotron-3.5-content-safety','safety'),
     'safety_guard': ('nvidia/llama-3.1-nemotron-safety-guard-8b-v3','safety'),
     'parse': ('nvidia/nemotron-3.5-parse','parse'),
     'paligemma': ('google/paligemma','image'),
