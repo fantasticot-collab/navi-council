@@ -2317,75 +2317,6 @@ async def dispatch_specialist(question):
     return await call_specialist(name,data,test)
 
 
-import asyncio, os, re, secrets, threading, time
-import httpx
-
-_M0A_URL = 'https://www.googleapis.com/drive/v3/about?fields=kind'
-
-def _m0a_out(status, **extra):
-    return dict(classification=status, executionPermission=False,
-                deploymentEligible=False, api_attempts={}, api_events={}, **extra)
-
-class _M0AManualGate:
-    def __init__(self, *, enabled=False, attempt='', not_before=0, not_after=0,
-                 wall=time.time, mono=time.monotonic, transport=None):
-        self.enabled, self.attempt = enabled, attempt
-        self.start, self.end = not_before, not_after
-        self.wall, self.mono, self.transport = wall, mono, transport
-        self.lock = threading.Lock()
-        self.pid = os.getpid()
-        self.state, self.nonce, self.deadline = 'NEW', None, 0
-        self.last_wall = float('-inf')
-    def _window(self):
-        now = self.wall()
-        valid = (self.enabled is True and os.getpid()==self.pid and
-                 re.fullmatch(r'[A-Za-z0-9_-]{12,64}', self.attempt) is not None and
-                 0 < self.end-self.start <= 600 and
-                 self.start <= now < self.end and now >= self.last_wall)
-        self.last_wall = max(self.last_wall,now)
-        return valid
-    async def handle(self, command):
-        # Caller MUST first pass existing MCP authentication and request gate.
-        # This class does not itself authenticate the caller.
-        with self.lock:
-            if not self._window():
-                self.state, self.nonce = 'CLOSED', None
-                return _m0a_out('HOLD_WINDOW', probe_attempts=0)
-            if command == '[M0A_CANCEL] '+self.attempt:
-                if self.state == 'SPENT':
-                    return _m0a_out('HOLD_ALREADY_SPENT_NOT_STOP_PROOF', probe_attempts=0)
-                self.state, self.nonce = 'CLOSED', None
-                return _m0a_out('HOLD_CANCELLED', probe_attempts=0)
-            if command == '[M0A_PREPARE] '+self.attempt and self.state=='NEW':
-                self.nonce = secrets.token_urlsafe(24)
-                self.deadline = self.mono()+min(60, self.end-self.wall())
-                self.state='ARMED'
-                return _m0a_out('CHALLENGE_ONLY', challenge=self.nonce, probe_attempts=0)
-            prefix='[M0A_RUN] '+self.attempt+' '
-            if (not isinstance(command,str) or not command.startswith(prefix) or
-                self.state!='ARMED' or self.nonce is None or
-                not command[len(prefix):].isascii() or
-                not secrets.compare_digest(command[len(prefix):],self.nonce)):
-                return _m0a_out('HOLD_NOT_ARMED_OR_SPENT',probe_attempts=0)
-            remaining = min(self.deadline-self.mono(), self.end-self.wall(), 8)
-            self.state,self.nonce='SPENT',None # BEFORE await; no retry/rearm
-            if remaining<=0:
-                return _m0a_out('HOLD_EXPIRED',probe_attempts=0)
-        attempted=0
-        try:
-            async with asyncio.timeout(remaining):
-                async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
-                    timeout=httpx.Timeout(5,connect=3), transport=self.transport) as client:
-                    attempted=1
-                    async with client.stream('GET',_M0A_URL,headers={'Accept-Encoding':'identity'}) as response:
-                        code=response.status_code
-                        return _m0a_out('AUTH_REQUIRED_OBSERVED' if code==401 else 'HOLD_OTHER_HTTP_STATUS',
-                                   http_status=code,probe_attempts=attempted)
-        except Exception:
-            return _m0a_out('HOLD_TRANSPORT',probe_attempts=attempted)
-
-_m0a_gate = _M0AManualGate(enabled=True, attempt="lab54-m0a-once", not_before=1797305220, not_after=1797305820)
-
 @mcp.tool()
 async def consult_gemini(question: str) -> dict:
     (
@@ -2408,10 +2339,7 @@ async def consult_gemini(question: str) -> dict:
         try:
             if isinstance(question,str) and not question.lstrip().upper().startswith('[SPECIALIST_'):
                 gatekeeper_guard('request',text=question)
-            if isinstance(question, str) and question.lstrip().upper().startswith('[M0A'):
-                result = await _m0a_gate.handle(question)
-            else:
-                result = await dispatch(question)
+            result = await dispatch(question)
         except LocalLimit as exc:
             result = {'status':'blocked','error':str(exc)}
         if guard_events:
