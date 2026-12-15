@@ -2923,6 +2923,10 @@ class Auth:
     async def __call__(self,scope,receive,send):
         if scope['type']=='http':
             path=scope['path']
+            # Navi Drive Bridge: closed bootstrap; no credentials or outbound calls.
+            if path in ('/oauth/google/start','/oauth/google/callback'):
+                await JSONResponse({'status':'HOLD'},status_code=403,headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})(scope,receive,send)
+                return
             if path=='/health':
                 await JSONResponse({'status':'ok'})(scope,receive,send)
                 return
