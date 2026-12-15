@@ -29,7 +29,7 @@ def denied(*args,**kwargs):
     network_attempts.append(1)
     raise RuntimeError('external network disabled in smoke test')
 
-env={'GEMINI_API_KEY':'synthetic-no-network','OAUTH_ISSUER':'https://issuer.invalid/','OAUTH_AUDIENCE':'synthetic-lab67','ALLOWED_USER_ID':'synthetic-owner','M0B_CLIENT_ID':client,'M0B_CLIENT_SECRET':'synthetic-no-google-secret','M0B_OWNER_EMAIL':'synthetic@example.invalid','M0B_OPERATOR_TICKET':'A'*43}
+env={'GEMINI_API_KEY':'synthetic-no-network','OAUTH_ISSUER':'https://issuer.invalid/','OAUTH_AUDIENCE':'https://navi-council.onrender.com/mcp','ALLOWED_USER_ID':'synthetic-owner','M0B_CLIENT_ID':client,'M0B_CLIENT_SECRET':'synthetic-no-google-secret','M0B_OWNER_EMAIL':'synthetic@example.invalid','M0B_OPERATOR_TICKET':'A'*43}
 with TemporaryDirectory() as tmp, ExitStack() as stack:
     stack.enter_context(patch.dict(os.environ,env,clear=True))
     for name in ('connect','connect_ex'):
