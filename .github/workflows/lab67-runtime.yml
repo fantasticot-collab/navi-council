@@ -1,0 +1,26 @@
+name: LAB67 synthetic runtime only
+on:
+  push:
+    branches: [lab67-runtime-check]
+    paths: ['.github/workflows/lab67-runtime.yml']
+permissions: {}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public test commit without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init
+          git fetch --no-tags --depth 1 https://github.com/fantasticot-collab/navi-council.git "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install observed public packages
+        run: |
+          python3 -m venv .lab67-venv
+          .lab67-venv/bin/python -m pip install --disable-pip-version-check --no-cache-dir -r lab67_runtime/requirements-observed.txt
+      - name: Run isolated synthetic smoke
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" .lab67-venv/bin/python lab67_runtime/check_runtime67.py
