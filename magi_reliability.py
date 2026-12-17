@@ -21,10 +21,12 @@ def reliability(history, sessions):
     answer = rate(rows, 'usable')
     # A valid evidence hold is a legitimate response, never a failed vote.
     vote = rate([r for r in rows if not r.get('pending')], 'vote')
-    # Team outcomes are confounded: exclude legitimate unresolved deliberations.
+    # Individual completion must not be penalized by another voter's outage.
+    completion = rate(rows, 'valid')
+    # Panel outcomes are tracked separately, not attributed to individuals.
     team = [{'ok': s['outcome'] == 'normal_complete'} for s in sessions[-20:]
             if s['outcome'] in ('normal_complete', 'technical_incomplete')]
-    completion = rate(team, 'ok')
+    panel_completion = rate(team, 'ok')
     speeds = [min(1.0, 30.0 / max(0.001, r['elapsed'])) for r in rows
               if type(r.get('elapsed')) in (int, float) and r['elapsed'] >= 0
               and r.get('valid') is True]
@@ -32,7 +34,7 @@ def reliability(history, sessions):
     score = 30*attendance + 25*answer + 25*vote + 15*completion + 5*speed
     return {'score': round(score, 4), 'attempts': len(attempted), 'rounds': len(rows),
             'attendance': attendance, 'answer': answer, 'vote': vote,
-            'completion': completion, 'speed': speed}
+            'completion': completion, 'panel_completion': panel_completion, 'speed': speed}
 
 
 def choose_panel(ranked, capacities, providers, rng=None):
