@@ -1381,13 +1381,17 @@ def record_magi_round(results, events=None):
         tokens = tokens if type(tokens) is int and tokens > 0 else None
         attempts = [e for e in (events or []) if e.get('stage') == name and e.get('purpose') == 'review']
         attempted = bool(attempts) if events is not None else None
+        if attempted is False:
+            continue  # Local policy/deadline skips are not provider performance samples.
         http_ok = any(e.get('outcome') == 'http_ok' for e in attempts) if attempted else None
-        usable = isinstance(result.get('answer'), str) and bool(result['answer'].strip()) and 'error' not in result
+        valid = magi_valid_response(result)
+        usable = (isinstance(result.get('answer'), str) and bool(result['answer'].strip())
+                  and 'error' not in result and (str(result.get('finish_reason','')).lower() == 'stop' or valid))
         elapsed = result.get('elapsed_seconds')
         elapsed = elapsed if type(elapsed) in (int,float) and math.isfinite(elapsed) and elapsed >= 0 else None
         rows = magi_history.setdefault(name,[])
         rows.append({'attempted':attempted, 'http_ok':http_ok, 'usable':usable,
-                     'valid':magi_valid_response(result), 'vote':magi_vote(result) in MAGI_VOTES,
+                     'valid':valid, 'vote':magi_vote(result) in MAGI_VOTES,
                      'pending':magi_pending(result), 'elapsed':elapsed, 'tokens':tokens})
         del rows[:-30]
     magi_metrics_store.save(magi_history, MAGI_COMPLETIONS)
