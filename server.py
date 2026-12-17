@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 import gatekeeper
+from magi_reliability import reliability, choose_panel, uniform_roles, ReliabilityStore
 
 VERSION = '5.1.0'
 @asynccontextmanager
@@ -310,7 +311,7 @@ def health_report():
     return {'mode': 'health', 'route': 'health', 'status': 'ok', 'version': VERSION,
             'current_time': current_time(), 'models': rows, 'magi_completion':magi_completion_summary(), 'ready_candidates': ready,
             'unknown_candidates': unknown, 'unavailable_candidates': blocked, 'public_magi_ready_candidates':ranked,'magi_trial_voters':list(MAGI_TRIALS),'magi_auto_pool':list(MAGI_AUTO_POOL),'magi_nonpublic_auto_pool':list(MAGI_NONPUBLIC_AUTO_POOL),'magi_promoted_public':list(MAGI_PROMOTED_PUBLIC), 'experimental_candidates': {n:rows[n]['availability'] for n in EXPERIMENTAL_MODELS}, 'reserve_local_quota_ok':{n:magi_reserve_quota_ok(n) for n in MAGI_RESERVES},
-            'magi': {'candidates': formal, 'adviser_only_models':list(MAGI_ADVISER_ONLY), 'members': nonpublic_ranked[:3] if len(nonpublic_ranked)>=3 else [], 'assignment': {}, 'assignment_note':'Roster previews only; automatic roles sampled at session start','preview_scope':'nonpublic','nonpublic_ready_candidates':nonpublic_ranked,'public_ready_members':ranked[:3] if len(ranked)>=3 else [],'public_readiness':readiness(MAGI_AUTO_POOL,ranked), 'readiness':readiness(MAGI_NONPUBLIC_AUTO_POOL,nonpublic_ranked), 'substitution': False, 'selection':'completion_aware_ready_at_session_start','public_attestation_required_for_reserves':True,'primary_ready_members':nonpublic_ranked[:3] if len(nonpublic_ranked)>=3 else [],'capacity':{n:magi_capacity(n) for n in MAGI_PRIORITY}},
+            'magi': {'candidates': formal, 'adviser_only_models':list(MAGI_ADVISER_ONLY), 'members': nonpublic_ranked[:3] if len(nonpublic_ranked)>=3 else [], 'assignment': {}, 'assignment_note':'Ranked roster previews only; third automatic seat is weighted draw and roles uniformly sampled at session start','preview_scope':'nonpublic','nonpublic_ready_candidates':nonpublic_ranked,'public_ready_members':ranked[:3] if len(ranked)>=3 else [],'public_readiness':readiness(MAGI_AUTO_POOL,ranked), 'readiness':readiness(MAGI_NONPUBLIC_AUTO_POOL,nonpublic_ranked), 'substitution': False, 'selection':'completion_aware_ready_at_session_start','public_attestation_required_for_reserves':True,'primary_ready_members':nonpublic_ranked[:3] if len(nonpublic_ranked)>=3 else [],'capacity':{n:magi_capacity(n) for n in MAGI_PRIORITY}},
             'v4_special': {'auto_probe': False, 'targeted_probe':True, 'attempts_today': v4_used, 'daily_limit': V4_DAILY_LIMIT},
             'cohere_trial': cohere_quota_snapshot(),
             'cloudflare_free': cloudflare_quota_snapshot(),
@@ -770,7 +771,7 @@ def _status_report_v4():
         'nvidia_vl':{'provider':'nvidia','model':NVIDIA_VL_MODEL,'enabled':NVIDIA_VL_ENABLED,'configured':NVIDIA_VL_READY,'timeout':NVIDIA_VL_TIMEOUT}, **{n:{'provider':MODEL_REGISTRY[n][0],'model':EXPERIMENTAL_IDS[n],'enabled':EXPERIMENTAL_ENABLED[n],'configured':MODEL_REGISTRY[n][2],'timeout':EXPERIMENTAL_TIMEOUTS[n],'experimental':True,'magi_eligible':n in MAGI_PRIORITY,'magi_reserve':n in MAGI_RESERVES,'magi_primary':n in MAGI_PRIMARY,'magi_auto_select_when_ready':n in MAGI_AUTO_POOL,'magi_trial_only':n in MAGI_TRIALS,'magi_public_only':n in MAGI_PUBLIC_ONLY,'magi_explicit_only':n in MAGI_EXPLICIT_ONLY,'magi_promoted_public':n in MAGI_PROMOTED_PUBLIC,'routine_group_eligible':n in ROUTINE_GROUP_MODELS,'chair_routine_candidate':n in ROUTINE_GROUP_MODELS and n not in ('mistral','inkling'),'auto_select':n in MAGI_AUTO_POOL} for n in EXPERIMENTAL_MODELS}},
         'features':{'cloudflare':{'route':'[CLOUDFLARE]','probe':'[PROBE:cloudflare]','account_id_format_valid':CLOUDFLARE_ACCOUNT_VALID,'model_context_tokens':24000,'max_tokens_default':2048,'default_effort':'default','no_retries':True,'no_paid_fallback':True,'free_plan_required':True,'public_non_sensitive_only':True},'cohere':{'route':'[COHERE]','probe':'[PROBE:cohere]','diagnostic_route':'[COHERE_DIAG:com:minimal]','diagnostic_hosts':list(COHERE_HOSTS),'diagnostic_profiles':list(COHERE_DIAG_PROFILES),'configured_host':COHERE_HOST if COHERE_HOST_VALID else 'invalid','host_valid':COHERE_HOST_VALID,'host_env':'COHERE_HOST','diagnostic_fixed_synthetic_only':True,'diagnostic_respects_cooldowns':True,'diagnostic_posts_per_call':1,'redirects_followed':False,'trial_only':True,'thinking_budgets':COHERE_BUDGETS,'default_effort':'medium','max_tokens_default':4096,'max_final_text_target':2048,'no_retries':True,'no_paid_fallback':True,'public_non_sensitive_only':True},'http_error_diagnostics':{'enabled':True,'all_non_success_http':True,'raw_provider_message':False,'safe_classification':True,'health_snapshot':True,'extra_api_calls':False},'health_preflight':{'enabled':True,'health_route':'[HEALTH]','preflight_route':'[PREFLIGHT]','targeted_route':'[PROBE:nvidia]','probe_models':list(PROBE_MODELS),'default_probe_models':list(DEFAULT_PROBE_MODELS),'v4_probe':True,'cache_ttl_seconds':HEALTH_TTL,'probe_timeout_seconds':HEALTH_PROBE_TIMEOUT,'storage':'process_local_memory','automatic_hidden_calls':False,'route_rewrite':False},'experimental':{'models':list(EXPERIMENTAL_MODELS),'explicit_only_except_magi':False,'routine_group_eligible_models':[n for n in EXPERIMENTAL_MODELS if n in ROUTINE_GROUP_MODELS],'default_preflight':False,'default_preflight_exceptions':[],'magi_voter':True,'magi_adviser':False,'magi_reserve_only':False,'magi_primary_exceptions':[],'probe_timeout_seconds':EXPERIMENTAL_PROBE_TIMEOUT,'probe_timeouts_by_model':{n:probe_limit(n) for n in EXPERIMENTAL_MODELS},'mistral_probe_effort':EFFORT_DEFAULTS['mistral'],'mistral_probe_max_tokens':MISTRAL_PROBE_MAX_TOKENS,'public_test_data_only':True,'billing_verified':False},'review':True,'dual_model':V4_READY,'council':GROQ_HIGH_READY,'council_high':GROQ_HIGH_READY,
         'nvidia':NVIDIA_READY,'nvidia_vl':NVIDIA_VL_READY,'new_nvidia_media_input':False,'triple':GROQ_HIGH_READY and NVIDIA_READY,'triple_high':GROQ_HIGH_READY and NVIDIA_READY,
-        'magi':{'voting':{'choices':list(MAGI_VOTES),'decision_rule':'majority_of_three_resolved_votes','pending_is_not_a_vote':True,'technical_failure_is_not_a_vote':True,'chair_has_no_vote':True,'chair_view_separate':True,'show_philosophy_by_default':False},'partial_review_policy':{'enabled':True,'min_valid_votes_to_continue':2,'max_consecutive_missing_rounds':2,'stop_on_unavailable_member':True,'partial_votes_provisional':True,'adviser_substitution':False},'evidence_handoff':{'enabled':True,'resume_route':'[MAGI_RESUME]','log_route':'[MAGI_LOG]','max_handoffs':MAGI_EVIDENCE_HANDOFFS,'standard_handoffs':MAGI_EVIDENCE_STANDARD,'extension_requires_chair':True,'scope':'per_session_not_per_round','session_ttl_seconds':MAGI_SESSION_TTL,'max_sessions':MAGI_SESSION_LIMIT,'session_storage':'process_local_memory','log_page_chars':MAGI_LOG_CHARS,'active_timeout_seconds':MAGI_TIMEOUT,'server_enforced_session_cap':True,'no_api_calls_while_awaiting_evidence':True,'resume_max_chars':MAGI_RESUME_MAX_CHARS,'prompt_utf8_byte_cap':MAGI_PROMPT_MAX_BYTES,'groq_prompt_utf8_byte_cap':MAGI_GROQ_PROMPT_MAX_BYTES,'cloudflare_prompt_utf8_byte_cap':MAGI_CLOUDFLARE_PROMPT_MAX_BYTES,'cloudflare_vote_completion':'native stop or terminal END_MAGI with measured output below cap when finish reason absent','full_originals_in_log':True,'all_voter_input_check_before_each_round':True},'chair_round':{'route':'[MAGI_ROUND]','max_rounds_per_test':MAGI_TEST_ROUNDS,'max_calls_per_round':3,'output_limits':MAGI_OUTPUT_LIMITS,'nvidia_magi_timeout':120,'reasoning_effort':MAGI_REASONING,'input_max_chars':12000,'summary_required':False,'recommended_route':'[MAGI]','session_cap_enforced_by_chair':True},'route':'[MAGI]','legacy_v4_route':'[MAGI_V4] (explicit non-voting V4 review; distinct from public voting eligibility)','output_limits':MAGI_OUTPUT_LIMITS,'reasoning_effort':MAGI_REASONING,'roles':{MAGI_ROLES[k][0]:MAGI_ROLES[k][1] for k in MAGI_ROLE_SLOTS},'philosophy':{MAGI_ROLES[k][0]:MAGI_PHILOSOPHY[k][0] for k in MAGI_ROLE_SLOTS},'selection':{'mode':'completion_aware_ready_at_session_start','capacity_policy':'observed_rate_headroom_recent_failures_panel_history_then_fewer_observed_rounds_and_provisional_order','history':'last_30_rounds_per_model_process_local','context_window':'unknown_unless_verified','no_extra_api_calls':True,'priority':list(MAGI_PRIORITY),'primary':list(MAGI_PRIMARY),'reserves':list(MAGI_RESERVES),'automatic_pool':list(MAGI_AUTO_POOL),'nonpublic_automatic_pool':list(MAGI_NONPUBLIC_AUTO_POOL),'promoted_public_voters':list(MAGI_PROMOTED_PUBLIC),'trial_voters':list(MAGI_TRIALS),'explicit_only':list(MAGI_EXPLICIT_ONLY),'public_only_voters':list(MAGI_PUBLIC_ONLY),'reserve_policy':'nine-model automatic pool for public attested sessions; original three otherwise; trial and inactive legacy voters explicit only; reserves public non-sensitive only','reserve_public_prefix':'[MAGI_PUBLIC]','public_attestation_required':True,'priority_is_provisional':True,'explicit_route':'[MAGI:nvidia,groq_high,nvidia_vl]','v4_auto_select':True,'adviser_only_models':list(MAGI_ADVISER_ONLY),'freeze_during_session':True,'hidden_probes':False,'role_assignment':{'automatic':'weighted_permutation','explicit':'preserve_order','weights':MAGI_ROLE_WEIGHTS,'weight_range':[0.25,4],'vote_weights':'equal','env':'MAGI_ROLE_WEIGHTS','default':'uniform','automatic_learning':False}},'timeout':MAGI_TIMEOUT,'inter_call_delay':MAGI_DELAY,'execution':'parallel_independent_round_snapshot','question_sharing':'verbatim','peer_answer_sharing':'verbatim_when_within_budget_else_marked_excerpt','chair_summary_required':False,'min_rounds':1,'normal_rounds':2,'max_rounds':MAGI_ROUNDS,'max_api_attempts':3*MAGI_ROUNDS+2,'retry':False,'advisers':list(MAGI_AUTO_ADVISERS),'adviser_selection':'non_voters_in_original_three_model_adviser_pool_ready_capacity_ranked_max_two; V4 legacy explicit review retained; no new automatic advisers','automatic_adviser_calls':True,'endurance':{'route':'[MAGI_TEST]','rounds':MAGI_TEST_ROUNDS,'timeout':MAGI_TEST_TIMEOUT,'max_api_attempts':3*MAGI_TEST_ROUNDS,'stop_on_failure':True}},'dynamic_routes':{'effort_defaults':EFFORT_DEFAULTS,'effort_allowed':EFFORT_ALLOWED,'effort_prefix':'[EFFORT:stable=LOW,nvidia=medium]','parallel':'[PARALLEL:nvidia_vl,oss20_groq,groq_high]','chain':'[CHAIN:nvidia,lightning,oss20_groq]','models':list(ROUTINE_GROUP_MODELS),'audition_models':list(MODEL_REGISTRY),'audition_prefix':'[AUDITION] (explicit public synthetic tests only)','audition_metadata':True,'explicit_route_required':True,'invalid_prefix_policy':'reject without external POST','public_attestation_is_not_content_verification':True,'parallel_timeout':DYNAMIC_PARALLEL_TIMEOUT,'v4_fallback':False},'fixed_parallel_routes':{'council':['stable','groq_high'],'council_high':['v4' if V4_READY else 'stable','groq_high'],'triple':['stable','groq_high','nvidia'],'triple_high':['stable','groq_high','nvidia']},'council_timeout':COUNCIL_TIMEOUT,'chain_routes':CHAIN_ROUTES,'chain_role_plans':CHAIN_ROLE_PLANS,'chain_timeout':CHAIN_TIMEOUT,'chain_stage_timeout':CHAIN_STAGE_TIMEOUT,'timeout_policy':{'fixed_parallel_ceiling':COUNCIL_TIMEOUT,'dynamic_parallel_by_model':{n:min(MODEL_REGISTRY[n][3],DYNAMIC_PARALLEL_TIMEOUT) for n in MODEL_REGISTRY},'chain_stage_by_model':{n:chain_stage_limit(n) for n in MODEL_REGISTRY},'chain_global_deadline':CHAIN_TIMEOUT,'chain_stage_timeout_is_fast_model_baseline':True,'chain_min_start_seconds':CHAIN_MIN_START_SECONDS},'chain_handoff':{'per_review_max_retained_chars':CHAIN_REVIEW_MAX_CHARS,'history_extra_utf8_bytes':CHAIN_HISTORY_MAX_BYTES,'head_tail_excerpts':True,'omissions_reported':True,'original_question_verbatim':True,'last_successful_answer_full':True,'cloudflare_byte_budget':True},'magi_header_policy':'managed and committee review: three nonblank headers; other unmanaged rounds: two nonblank headers; whitespace only tolerance; exact semantic tokens','current_time':enabled('GEMINI_CURRENT_TIME','true'),
+        'magi':{'voting':{'choices':list(MAGI_VOTES),'decision_rule':'majority_of_three_resolved_votes','pending_is_not_a_vote':True,'technical_failure_is_not_a_vote':True,'chair_has_no_vote':True,'chair_view_separate':True,'show_philosophy_by_default':False},'partial_review_policy':{'enabled':True,'min_valid_votes_to_continue':2,'max_consecutive_missing_rounds':2,'stop_on_unavailable_member':True,'partial_votes_provisional':True,'adviser_substitution':False},'evidence_handoff':{'enabled':True,'resume_route':'[MAGI_RESUME]','log_route':'[MAGI_LOG]','max_handoffs':MAGI_EVIDENCE_HANDOFFS,'standard_handoffs':MAGI_EVIDENCE_STANDARD,'extension_requires_chair':True,'scope':'per_session_not_per_round','session_ttl_seconds':MAGI_SESSION_TTL,'max_sessions':MAGI_SESSION_LIMIT,'session_storage':'process_local_memory','log_page_chars':MAGI_LOG_CHARS,'active_timeout_seconds':MAGI_TIMEOUT,'server_enforced_session_cap':True,'no_api_calls_while_awaiting_evidence':True,'resume_max_chars':MAGI_RESUME_MAX_CHARS,'prompt_utf8_byte_cap':MAGI_PROMPT_MAX_BYTES,'groq_prompt_utf8_byte_cap':MAGI_GROQ_PROMPT_MAX_BYTES,'cloudflare_prompt_utf8_byte_cap':MAGI_CLOUDFLARE_PROMPT_MAX_BYTES,'cloudflare_vote_completion':'native stop or terminal END_MAGI with measured output below cap when finish reason absent','full_originals_in_log':True,'all_voter_input_check_before_each_round':True},'chair_round':{'route':'[MAGI_ROUND]','max_rounds_per_test':MAGI_TEST_ROUNDS,'max_calls_per_round':3,'output_limits':MAGI_OUTPUT_LIMITS,'nvidia_magi_timeout':120,'reasoning_effort':MAGI_REASONING,'input_max_chars':12000,'summary_required':False,'recommended_route':'[MAGI]','session_cap_enforced_by_chair':True},'route':'[MAGI]','legacy_v4_route':'[MAGI_V4] (explicit non-voting V4 review; distinct from public voting eligibility)','output_limits':MAGI_OUTPUT_LIMITS,'reasoning_effort':MAGI_REASONING,'roles':{MAGI_ROLES[k][0]:MAGI_ROLES[k][1] for k in MAGI_ROLE_SLOTS},'philosophy':{MAGI_ROLES[k][0]:MAGI_PHILOSOPHY[k][0] for k in MAGI_ROLE_SLOTS},'selection':{'mode':'completion_aware_ready_at_session_start','capacity_policy':'known_capacity_then_smoothed_reliability_then_recent_failures_and_rotation','history':'last_30_rounds_per_model_optional_operator_durable_path','metrics_storage':magi_metrics_store.status,'score_weights':{'attendance':30,'answer':25,'vote':25,'completion':15,'speed':5},'panel_policy':'two_ranked_plus_one_reliability_weighted_draw_provider_diversity_soft','context_window':'unknown_unless_verified','no_extra_api_calls':True,'priority':list(MAGI_PRIORITY),'primary':list(MAGI_PRIMARY),'reserves':list(MAGI_RESERVES),'automatic_pool':list(MAGI_AUTO_POOL),'nonpublic_automatic_pool':list(MAGI_NONPUBLIC_AUTO_POOL),'promoted_public_voters':list(MAGI_PROMOTED_PUBLIC),'trial_voters':list(MAGI_TRIALS),'explicit_only':list(MAGI_EXPLICIT_ONLY),'public_only_voters':list(MAGI_PUBLIC_ONLY),'reserve_policy':'nine-model automatic pool for public attested sessions; original three otherwise; trial and inactive legacy voters explicit only; reserves public non-sensitive only','reserve_public_prefix':'[MAGI_PUBLIC]','public_attestation_required':True,'priority_is_provisional':True,'explicit_route':'[MAGI:nvidia,groq_high,nvidia_vl]','v4_auto_select':True,'adviser_only_models':list(MAGI_ADVISER_ONLY),'freeze_during_session':True,'hidden_probes':False,'role_assignment':{'automatic':'uniform_permutation','explicit':'preserve_order','vote_weights':'equal','default':'uniform','automatic_learning':False}},'timeout':MAGI_TIMEOUT,'inter_call_delay':MAGI_DELAY,'execution':'parallel_independent_round_snapshot','question_sharing':'verbatim','peer_answer_sharing':'verbatim_when_within_budget_else_marked_excerpt','chair_summary_required':False,'min_rounds':1,'normal_rounds':2,'max_rounds':MAGI_ROUNDS,'max_api_attempts':3*MAGI_ROUNDS+2,'retry':False,'advisers':list(MAGI_AUTO_ADVISERS),'adviser_selection':'non_voters_in_original_three_model_adviser_pool_ready_capacity_ranked_max_two; V4 legacy explicit review retained; no new automatic advisers','automatic_adviser_calls':True,'endurance':{'route':'[MAGI_TEST]','rounds':MAGI_TEST_ROUNDS,'timeout':MAGI_TEST_TIMEOUT,'max_api_attempts':3*MAGI_TEST_ROUNDS,'stop_on_failure':True}},'dynamic_routes':{'effort_defaults':EFFORT_DEFAULTS,'effort_allowed':EFFORT_ALLOWED,'effort_prefix':'[EFFORT:stable=LOW,nvidia=medium]','parallel':'[PARALLEL:nvidia_vl,oss20_groq,groq_high]','chain':'[CHAIN:nvidia,lightning,oss20_groq]','models':list(ROUTINE_GROUP_MODELS),'audition_models':list(MODEL_REGISTRY),'audition_prefix':'[AUDITION] (explicit public synthetic tests only)','audition_metadata':True,'explicit_route_required':True,'invalid_prefix_policy':'reject without external POST','public_attestation_is_not_content_verification':True,'parallel_timeout':DYNAMIC_PARALLEL_TIMEOUT,'v4_fallback':False},'fixed_parallel_routes':{'council':['stable','groq_high'],'council_high':['v4' if V4_READY else 'stable','groq_high'],'triple':['stable','groq_high','nvidia'],'triple_high':['stable','groq_high','nvidia']},'council_timeout':COUNCIL_TIMEOUT,'chain_routes':CHAIN_ROUTES,'chain_role_plans':CHAIN_ROLE_PLANS,'chain_timeout':CHAIN_TIMEOUT,'chain_stage_timeout':CHAIN_STAGE_TIMEOUT,'timeout_policy':{'fixed_parallel_ceiling':COUNCIL_TIMEOUT,'dynamic_parallel_by_model':{n:min(MODEL_REGISTRY[n][3],DYNAMIC_PARALLEL_TIMEOUT) for n in MODEL_REGISTRY},'chain_stage_by_model':{n:chain_stage_limit(n) for n in MODEL_REGISTRY},'chain_global_deadline':CHAIN_TIMEOUT,'chain_stage_timeout_is_fast_model_baseline':True,'chain_min_start_seconds':CHAIN_MIN_START_SECONDS},'chain_handoff':{'per_review_max_retained_chars':CHAIN_REVIEW_MAX_CHARS,'history_extra_utf8_bytes':CHAIN_HISTORY_MAX_BYTES,'head_tail_excerpts':True,'omissions_reported':True,'original_question_verbatim':True,'last_successful_answer_full':True,'cloudflare_byte_budget':True},'magi_header_policy':'managed and committee review: three nonblank headers; other unmanaged rounds: two nonblank headers; whitespace only tolerance; exact semantic tokens','current_time':enabled('GEMINI_CURRENT_TIME','true'),
         'video':{'enabled':enabled('GEMINI_VIDEO_ENABLED','true'),'route':'[VIDEO]','direct_max_bytes':VIDEO_MAX_BYTES,'analysis_timeout':VIDEO_TIMEOUT,'youtube_native':True,'redirects':False},'google_search':enabled('GEMINI_GOOGLE_SEARCH'),'url_context':enabled('GEMINI_URL_CONTEXT'),'code_execution':enabled('GEMINI_CODE_EXECUTION')},
         'local_limits':{'cloudflare_free':cloudflare_quota_snapshot(),'cohere_trial':cohere_quota_snapshot(), 'v4_daily_limit': V4_DAILY_LIMIT, 'v4_attempts_today': v4_used, 'breaker_threshold': BREAKER_THRESHOLD, 'breaker_cooldown': BREAKER_COOLDOWN, 'breaker_open': {k: v['until'] > asyncio.get_running_loop().time() for k,v in health.items()}},
         'operating_policy':{'paused_models':list(PAUSED_MODELS),'task_only_models':{'laguna':'coding candidate, single route only; coding accuracy not yet tested'},'experimental_single_only':list(EXPERIMENT_ONLY_MODELS),'routine_group_models':list(ROUTINE_GROUP_MODELS),'magi_trial_voters':list(MAGI_TRIALS),'magi_auto_pool':list(MAGI_AUTO_POOL),'magi_nonpublic_auto_pool':list(MAGI_NONPUBLIC_AUTO_POOL),'magi_promoted_public':list(MAGI_PROMOTED_PUBLIC),'slow_explicit_models':['mistral','inkling'],'legacy_fixed_and_single_routes_retained':True,'legacy_explicit_magi_retained':True,'specialists_standalone_only':True,'policy_is_provisional':True,'google_restored':list(GOOGLE_RESTORED),'google_restored_magi_auto_public_only':True},
@@ -1369,18 +1370,27 @@ def magi_capacity(name):
             'configured_output_cap':MAGI_OUTPUT_LIMITS[name], 'context_window':None,
             'rounds_observed':len(history),'valid_rounds':valid,'failed_rounds':failed,
             'valid_round_rate':round(valid/len(history),3) if history else None,
-            'recent_failures':sum(not x['valid'] for x in history[-3:])}
+            'recent_failures':sum(not x['valid'] for x in history[-3:] if x.get('attempted') is not False),
+            'reliability':reliability(history, sessions), 'metrics_storage':magi_metrics_store.status}
 
 
-def record_magi_round(results):
+def record_magi_round(results, events=None):
     for name,result in results.items():
         usage = result.get('usage') or {}
         tokens = usage.get('total_tokens',usage.get('totalTokenCount')) if isinstance(usage,dict) else None
         tokens = tokens if type(tokens) is int and tokens > 0 else None
+        attempts = [e for e in (events or []) if e.get('stage') == name and e.get('purpose') == 'review']
+        attempted = bool(attempts) if events is not None else None
+        http_ok = any(e.get('outcome') == 'http_ok' for e in attempts) if attempted else None
+        usable = isinstance(result.get('answer'), str) and bool(result['answer'].strip()) and 'error' not in result
+        elapsed = result.get('elapsed_seconds')
+        elapsed = elapsed if type(elapsed) in (int,float) and math.isfinite(elapsed) and elapsed >= 0 else None
         rows = magi_history.setdefault(name,[])
-        rows.append({'valid':magi_valid_response(result),
-                     'tokens':tokens})
+        rows.append({'attempted':attempted, 'http_ok':http_ok, 'usable':usable,
+                     'valid':magi_valid_response(result), 'vote':magi_vote(result) in MAGI_VOTES,
+                     'pending':magi_pending(result), 'elapsed':elapsed, 'tokens':tokens})
         del rows[:-30]
+    magi_metrics_store.save(magi_history, MAGI_COMPLETIONS)
 
 
 def magi_reserve_quota_ok(name):
@@ -1404,21 +1414,19 @@ def magi_candidates(public=None):
     ready = [name for name in pool if name in MAGI_AUTO_POOL and health_entry(name)['availability'] == 'ready' and not health_entry(name)['busy'] and magi_reserve_quota_ok(name)]
     def key(name):
         c = magi_capacity(name)
-        # Avoid known shortfall first, then recent failures, then provisional
-        # reasoning order. Missing measurements are neutral, not a success.
-        # Team outcomes are confounded by other voters; only use as a
-        # weak tie-break after three observations, not individual accuracy.
-        team_score = (c['normal_sessions']+2)/(c['sessions_observed']+4) if c['sessions_observed']>=3 else 0.5
-        # Equal eligibility within the permitted pool. Rotate equally ranked
-        # voters by observed rounds; this is not a measured capability score.
-        return (c['capacity_risk']=='constrained', c['recent_failures'], -team_score, c['rounds_observed'], MAGI_PRIORITY.index(name))
+        # Eligibility and known headroom remain hard ordering guards.
+        # Reliability is operational performance, not reasoning accuracy.
+        return (c['capacity_risk']=='constrained', -c['reliability']['score'],
+                c['recent_failures'], c['rounds_observed'], MAGI_PRIORITY.index(name))
     return sorted(ready,key=key)
 
 def magi_selection(members=None):
     if members is not None:
         return list(members) if len(members)==3 and len(set(members))==3 and all(n in (MAGI_PRIORITY if MAGI_PUBLIC.get() else MAGI_PRIMARY) for n in members) else None
     candidates = magi_candidates()
-    return magi_weighted_order(candidates[:3]) if len(candidates) >= 3 else None
+    panel = choose_panel(candidates, {n:magi_capacity(n) for n in candidates},
+                         {n:MODEL_REGISTRY[n][0] for n in candidates})
+    return uniform_roles(panel) if panel is not None else None
 
 def magi_needs_preflight(route):
     return {'mode':'review', 'route':route, 'status':'needs_preflight',
@@ -1712,6 +1720,8 @@ async def call_magi(question, endurance=False, chair_round=False, session=None, 
                 return magi_input_rejection('magi_round' if chair_round else 'magi_test' if endurance else 'magi', members, input_budget_errors)
             stop_reason = 'input_budget_exceeded'
             break
+        round_events = ledger.get()
+        event_offset = len(round_events) if round_events is not None else 0
         results = dict(zip(members, await asyncio.gather(*(run(name, number, prompts[name]) for name in members))))
         # Managed sessions and committee MAGI require explicit evidence headers.
         requests, invalid = magi_evidence_requests(results, number) if session is not None or committee_review else ([], [])
@@ -1724,7 +1734,7 @@ async def call_magi(question, endurance=False, chair_round=False, session=None, 
         for name in invalid:
             results[name]['invalid_evidence_header'] = True
             results[name]['vote'] = None
-        record_magi_round(results)
+        record_magi_round(results, round_events[event_offset:] if round_events is not None else None)
         rounds.append({'round':number,'results':results,'evidence_requests':requests,'invalid_evidence_headers':invalid})
         limited.update(n for n,r in results.items() if 'HTTP 429' in r.get('error',''))
         previous = {name:{'role':r['role'],'vote':r['vote'],'answer':r.get('answer'),'error':r.get('error'),'valid':magi_valid_response(r),'pending':magi_pending_vote(r)} for name,r in results.items()}
@@ -1798,6 +1808,10 @@ MAGI_EVIDENCE_HANDOFFS = 5
 MAGI_LOG_CHARS = 3000
 MAGI_SESSIONS = {}
 MAGI_COMPLETIONS = []
+magi_metrics_store = ReliabilityStore(os.getenv('MAGI_RELIABILITY_PATH'), MAGI_PRIORITY)
+_saved_history, _saved_completions = magi_metrics_store.load()
+magi_history.update(_saved_history)
+MAGI_COMPLETIONS.extend(_saved_completions)
 
 
 
@@ -1949,13 +1963,14 @@ def record_magi_completion(session):
     session['completion_recorded'] = True
     MAGI_COMPLETIONS.append({'members':list(session['members']),'outcome':outcome,'rounds':len(session['rounds'])})
     del MAGI_COMPLETIONS[:-100]
+    magi_metrics_store.save(magi_history, MAGI_COMPLETIONS)
 
 
 def magi_completion_summary():
     counts = {k:sum(x['outcome']==k for x in MAGI_COMPLETIONS) for k in ('normal_complete','technical_incomplete','unresolved')}
     total = len(MAGI_COMPLETIONS)
     return {'sessions':total,**counts,'normal_completion_rate':round(counts['normal_complete']/total,3) if total else None,
-            'storage':'process_local_last_100_terminal_managed_sessions'}
+            'storage':'last_100_terminal_managed_sessions','metrics_storage':magi_metrics_store.status}
 
 
 def magi_session_report(session):
@@ -2605,7 +2620,7 @@ async def call_seele(question, route):
         if not eligible_panels:
             return {'status':'needs_preflight','route':route,'decision':None,'error':'Insufficient eligible seats with V4 daily quota; no provider POST'}
         eligible=min(eligible_panels,key=lambda m:max(0,7-sum(n not in m for n in available_for_seele(m))))
-        magi_members=magi_weighted_order(list(eligible))
+        magi_members=uniform_roles(list(eligible))
         ready=available_for_seele(magi_members)
     # Freeze all seats before starting; randomize equally eligible SEELE candidates.
     random.shuffle(ready)
