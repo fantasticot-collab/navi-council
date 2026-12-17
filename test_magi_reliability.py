@@ -36,6 +36,12 @@ class ReliabilityTests(unittest.TestCase):
         self.assertGreater(a['attendance'], a['vote'])
         self.assertGreater(a['answer'], a['vote'])
 
+    def test_peer_failure_does_not_penalize_valid_member(self):
+        rows = [row()]*8
+        failed = [{'outcome':'technical_incomplete'}]*8
+        self.assertEqual(reliability(rows,failed)['score'],reliability(rows,[])['score'])
+        self.assertLess(reliability(rows,failed)['panel_completion'],0.5)
+
     def test_weighted_selection(self):
         ranked = list('ABCDE')
         caps = {n: {'capacity_risk':'unknown', 'reliability':{'score':s}}
