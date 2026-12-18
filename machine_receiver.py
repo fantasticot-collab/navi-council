@@ -2,7 +2,7 @@
 Host must inject real authoritative grant consumption and bounded review;
 without those, no call occurs. No user credentials or arbitrary input routes.
 """
-import hashlib, hmac, json, re, time
+import asyncio, hashlib, hmac, json, re, time
 QUESTION = "Check this public synthetic example: if 3 independent tasks take 10 minutes each sequentially, calculate total time and explain the assumption."
 QUESTION_SHA = hashlib.sha256(QUESTION.encode()).hexdigest()
 DOMAIN = b"NAVI-LAB-REVIEW-v1\n"
@@ -46,7 +46,8 @@ async def handle(*, body, signature, secret, enabled, authority, review, clock=l
     if accepted is not True: return 409, {"status":"GRANT_DENIED"}
     # Consumed grants are never reset following uncertain external operation.
     if clock()>=grant["expiresAt"]: return 409, {"status":"EXPIRED_AFTER_CONSUME"}
-    try: result=await review(QUESTION,grant)
+    try: result=await asyncio.wait_for(review(QUESTION,grant),max(0,(grant["expiresAt"]-clock())/1000))
     except Exception: return 503, {"status":"REVIEW_UNKNOWN"}
+    if clock()>=grant["expiresAt"]: return 409, {"status":"EXPIRED_AFTER_REVIEW"}
     if not isinstance(result,dict) or result.get("status")!="OK" or not isinstance(result.get("text"),str) or not result["text"].strip() or len(result["text"].encode())>48000 or result.get("actualApiCalls")!=1 or not isinstance(result.get("apiEvents"),list) or len(result["apiEvents"])!=1: return 502, {"status":"REVIEW_UNVERIFIED"}
     return 200,{"status":"OK","grantId":grant["grantId"],"slot":grant["slot"],"fence":grant["fence"],"text":result["text"],"apiEvents":result["apiEvents"]}
