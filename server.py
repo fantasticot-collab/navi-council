@@ -2972,3 +2972,9 @@ class Auth:
                 return
         await inner(scope,receive,send)
 app=Auth()
+
+# Limited deployment: install the isolated entrypoint closed. Explicit separate
+# source approval and trusted shared admission are required before activation.
+import sys as _scheduler_lab_sys
+from council_lab_app import mount_lab as _mount_scheduler_lab
+app = _mount_scheduler_lab(_scheduler_lab_sys.modules[__name__], app, activation_allowed=False)
