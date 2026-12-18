@@ -14,7 +14,7 @@ async def main():
   result=await make_review(server)(QUESTION,{})
   assert result['status']=='OK' and len(calls)==1
   server.http_client=None
- async with httpx.AsyncClient(transport=httpx.ASGITransport(app=council_lab_app.app),base_url='http://test') as cli:
+ async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app),base_url='http://test') as cli:
   for path,code in [('/health',200),('/mcp',401),('/oauth/google/start',403),('/lab/scheduler-review',403)]:
    resp=await cli.post(path);assert resp.status_code==code
  print('actual server import, mocked provider POST, 4 route controls: PASS')
