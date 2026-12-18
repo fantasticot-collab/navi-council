@@ -22,7 +22,7 @@ def make_review(council):
         if question!=QUESTION:return {"status":"DENIED"}
         # Actual source formerly allowed a retry on STABLE. This dedicated path calls
         # the underlying guarded model function with no_retry=True and no fallback.
-        if not council.MODEL_REGISTRY["stable"][2]:return {"status":"BLOCKED"}
+        if council.MODEL!="gemini-3.5-flash-lite" or not council.MODEL_REGISTRY["stable"][2]:return {"status":"BLOCKED"}
         events=[];guards=[]
         lt=council.ledger.set(events);et=council.effort_overrides.set({});pt=council.MAGI_PUBLIC.set(False);at=council.audition_mode.set(False);gt=council.gatekeeper.EVENTS.set(guards)
         try:
@@ -31,7 +31,7 @@ def make_review(council):
             if error or not isinstance(payload,dict) or payload.get("tools"):return {"status":"BLOCKED"}
             payload["generationConfig"]["maxOutputTokens"]=512
             result=await council.call_model(council.MODEL,payload,"review",no_retry=True,model_key="stable",strict_output_limit=True)
-            if not isinstance(result,dict) or result.get("error") or not isinstance(result.get("answer"),str) or not result["answer"].strip() or result.get("finish_reason")!="STOP" or len(events)!=1 or events[0].get("stage")!="stable" or events[0].get("outcome")!="http_ok":return {"status":"UNVERIFIED","actualApiCalls":len(events)}
+            if not isinstance(result,dict) or result.get("error") or not isinstance(result.get("answer"),str) or not result["answer"].strip() or result.get("finish_reason")!="STOP" or len(events)!=1 or events[0].get("stage")!="stable" or events[0].get("model")!=council.MODEL or events[0].get("outcome")!="http_ok":return {"status":"UNVERIFIED","actualApiCalls":len(events)}
             e=events[0]
             return {"status":"OK","text":result["answer"],"actualApiCalls":1,"apiEvents":[{"stage":"stable","model":e.get("model"),"outcome":"http_ok","http_status":e.get("http_status"),"ok":True}]}
         finally:
