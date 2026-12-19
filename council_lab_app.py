@@ -2,6 +2,7 @@
 import os, re
 from asgi_lab import SchedulerLabEndpoint
 from auth_proof import AuthProof
+from auth_repair import AuthRepair
 from council_adapters import make_authority,make_review
 HEX=re.compile(r"[a-f0-9]{64}\Z")
 
@@ -12,4 +13,4 @@ def mount_lab(council, existing_app, *, activation_allowed=False):
     async def authority(grant):
         return await make_authority(council.http_client,consume_secret)(grant)
     lab=SchedulerLabEndpoint(existing_app,config={"enabled":enabled,"secret":request_secret if enabled else ""},authority=authority,review=make_review(council))
-    return AuthProof(lab,lambda:council.http_client)
+    return AuthRepair(AuthProof(lab,lambda:council.http_client))
