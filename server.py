@@ -2978,3 +2978,8 @@ app=Auth()
 import sys as _scheduler_lab_sys
 from council_lab_app import mount_lab as _mount_scheduler_lab
 app = _mount_scheduler_lab(_scheduler_lab_sys.modules[__name__], app, activation_allowed=False)
+
+
+# Navi Chat: isolated, expiring, single public connectivity trial. Existing auth remains intact.
+from navi_chat_trial import mount_trial as _mount_navi_chat_trial
+app = _mount_navi_chat_trial(_scheduler_lab_sys.modules[__name__], app)
