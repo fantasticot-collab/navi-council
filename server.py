@@ -2983,3 +2983,7 @@ app = _mount_scheduler_lab(_scheduler_lab_sys.modules[__name__], app, activation
 # Navi Chat: isolated, expiring, single public connectivity trial. Existing auth remains intact.
 from navi_chat_trial import mount_trial as _mount_navi_chat_trial
 app = _mount_navi_chat_trial(_scheduler_lab_sys.modules[__name__], app)
+
+# Navi Chat v0.2.3: signed, bounded manual Nemotron sessions. Existing routes unchanged.
+from navi_chat_bridge import mount_bridge as _mount_navi_chat_bridge
+app = _mount_navi_chat_bridge(_scheduler_lab_sys.modules[__name__], app)
