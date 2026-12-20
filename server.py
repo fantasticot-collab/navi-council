@@ -37,6 +37,8 @@ async def lifespan(server):
             http_client = None
 
 http_client = None
+# Navi Chat uses an isolated HTTP client only inside its own signed request.
+navi_chat_http_client = ContextVar('navi_chat_http_client', default=None)
 mcp = FastMCP('Navi Council', host='0.0.0.0', stateless_http=True, json_response=True, lifespan=lifespan)
 KEY = os.environ['GEMINI_API_KEY']
 ISSUER = os.environ['OAUTH_ISSUER'].rstrip('/') + '/'
@@ -718,10 +720,10 @@ async def post_model(name, url, *, headers, payload, timeout, counter=None, purp
         # Cohere: explicit JSON and no redirect following, including when a custom client is used.
         if name == 'cohere':
             headers = {**headers, 'Content-Type':'application/json'}
-            response = await http_client.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
+            response = await (navi_chat_http_client.get() or http_client).post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
             event['response_metadata'] = cohere_response_metadata(response)
         else:
-            response = await http_client.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
+            response = await (navi_chat_http_client.get() or http_client).post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
         observe_http(name, response, purpose, round(time.monotonic()-started_at, 3))
         event['http_status'] = response.status_code
         event['outcome'] = 'http_ok' if response.is_success else 'http_error'
