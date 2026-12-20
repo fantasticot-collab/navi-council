@@ -3,6 +3,7 @@ HMAC + signed durable Site admission callback; isolated from existing auth.
 """
 import asyncio, hashlib, hmac, json, os, re, time
 from collections import Counter
+import httpx
 
 PATH = "/navi-chat/v2/bridge"
 MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
@@ -32,7 +33,7 @@ def validate_payload(p):
 
 async def consume(council,cfg,d,digest):
     raw=json.dumps({"session":d["session"],"request_id":d["request_id"],"action":d["action"],"digest":digest},separators=(",",":")).encode()
-    res=await council.http_client.post(SITE+"/api/internal/bridge-consume",content=raw,
+    res=await council.navi_chat_http_client.get().post(SITE+"/api/internal/bridge-consume",content=raw,
         headers={"Content-Type":"application/json","OAI-Sites-Authorization":"Bearer "+cfg["site_access"],"X-Navi-Bridge-Signature":signature(cfg["key"],DOMAIN+"-CONSUME",raw)},
         timeout=8.0,follow_redirects=False)
     if res.status_code!=200 or len(res.content)>2048:
@@ -64,7 +65,7 @@ async def model_reply(council,p):
     finally:
         council.ledger.reset(lt);council.effort_overrides.reset(et);council.MAGI_PUBLIC.reset(pt);council.audition_mode.reset(at);council.gatekeeper.EVENTS.reset(gt)
 
-def mount_bridge(council,existing_app,*,cfg=None,consume_fn=consume,model_fn=model_reply):
+def mount_bridge(council,existing_app,*,cfg=None,consume_fn=consume,model_fn=model_reply,client_factory=httpx.AsyncClient):
     cfg=config() if cfg is None else cfg
     active=0
     gate=asyncio.Event();gate.set()
@@ -109,17 +110,24 @@ def mount_bridge(council,existing_app,*,cfg=None,consume_fn=consume,model_fn=mod
         if active or not gate.is_set():return await reply(409,fail("COUNCIL_BUSY"))
         gate.clear()
         try:
-            print("NAVI_CHAT_BRIDGE authenticated",d["action"],flush=True)
-            try: ok=await asyncio.wait_for(consume_fn(council,cfg,d,hashlib.sha256(raw).hexdigest()),timeout=9)
-            except Exception as e:
-                print("NAVI_CHAT_BRIDGE callback_error",type(e).__name__,flush=True);ok=False
-            if not ok:return await reply(423,fail("ADMISSION_HOLD"))
-            if time.time()+40>=d["expires_at"]:return await reply(423,fail("EXPIRED"))
-            if d["action"]=="probe":
-                print("NAVI_CHAT_BRIDGE probe_ok",flush=True)
-                return await reply(200,{"status":"READY","model":MODEL,"request_id":d["request_id"],**{"api_attempts":{},"api_events":[]}})
-            code,result=await model_fn(council,d["payload"])
-            print("NAVI_CHAT_BRIDGE send_result",result.get("status"),flush=True)
-            return await reply(code,result)
+            async with client_factory() as client:
+                token=council.navi_chat_http_client.set(client)
+                try:
+                    print("NAVI_CHAT_BRIDGE authenticated",d["action"],flush=True)
+                    try: ok=await asyncio.wait_for(consume_fn(council,cfg,d,hashlib.sha256(raw).hexdigest()),timeout=9)
+                    except Exception as e:
+                        print("NAVI_CHAT_BRIDGE callback_error",type(e).__name__,flush=True);ok=False
+                    if not ok:return await reply(423,fail("ADMISSION_HOLD"))
+                    if time.time()+40>=d["expires_at"]:return await reply(423,fail("EXPIRED"))
+                    if d["action"]=="probe":
+                        print("NAVI_CHAT_BRIDGE probe_ok",flush=True)
+                        return await reply(200,{"status":"READY","model":MODEL,"request_id":d["request_id"],"api_attempts":{},"api_events":[]})
+                    code,result=await model_fn(council,d["payload"])
+                    print("NAVI_CHAT_BRIDGE send_result",result.get("status"),flush=True)
+                    return await reply(code,result)
+                finally:council.navi_chat_http_client.reset(token)
+        except Exception as e:
+            print("NAVI_CHAT_BRIDGE client_error",type(e).__name__,flush=True)
+            return await reply(502,{"status":"CLIENT_UNVERIFIED","api_attempts":None,"api_events":None})
         finally:gate.set()
     return app
