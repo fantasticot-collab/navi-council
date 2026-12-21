@@ -88,10 +88,40 @@ async def model_reply(council,p):
         else:
             call=council.call_external(message,provider,model_key=name,output_limit=4096,timeout_override=35,role_instruction=instruction)
         r=await asyncio.wait_for(call,timeout=36)
-        if (len(events)==1 and events[0].get("stage")==name and events[0].get("model")==model and events[0].get("outcome")=="http_ok" and isinstance(r,dict) and not r.get("error") and r.get("model")==model and isinstance(r.get("answer"),str) and r["answer"].strip()):
-            if r.get("finish_reason") not in ("stop","STOP"):
-                return 502,{"status":"INCOMPLETE","answer":None,**evidence()}
-            return 200,{"status":"OK","model":model,"answer":r["answer"],**evidence()}
+        # Separate a verified single HTTP 200 from an ambiguous transport event.
+        # Never expose or accept an answer whose response identity was not verified.
+        exact_http_200=(len(events)==1 and events[0].get("stage")==name
+                        and events[0].get("model")==model and events[0].get("outcome")=="http_ok"
+                        and events[0].get("http_status")==200)
+        if exact_http_200:
+            hint=None
+            if not isinstance(r,dict):
+                reason="RESPONSE_FORMAT"
+            elif r.get("error"):
+                reason="PROVIDER_ANSWER_ERROR"
+            elif r.get("model")!=model:
+                reason="MODEL_ID_MISMATCH"
+                actual=r.get("model")
+                # Fixed labels only; never publish arbitrary provider response strings.
+                if not isinstance(actual,str) or not actual:
+                    hint="MISSING"
+                elif actual==model.rsplit("/",1)[-1]:
+                    hint="EXPECTED_WITHOUT_NAMESPACE"
+                elif actual.lower()==model.lower():
+                    hint="CASE_ONLY"
+                elif actual in (ident for _,ident in ROUTES.values()):
+                    hint="OTHER_REGISTERED_MODEL"
+                else:
+                    hint="OTHER"
+            elif not isinstance(r.get("answer"),str) or not r["answer"].strip():
+                reason="EMPTY_ANSWER"
+            elif r.get("finish_reason") not in ("stop","STOP"):
+                reason="FINISH_NOT_STOP"
+            else:
+                return 200,{"status":"OK","model":model,"answer":r["answer"],**evidence()}
+            print("NAVI_CHAT_BRIDGE verification_failed",name,reason,hint or "NONE",flush=True)
+            return 502,{"status":"ANSWER_UNVERIFIED","verification_reason":reason,
+                        "identity_hint":hint,"answer":None,**evidence()}
         return 502,{"status":"MODEL_UNVERIFIED",**evidence()}
     except Exception:
         return 502,{"status":"MODEL_UNVERIFIED",**evidence()}
