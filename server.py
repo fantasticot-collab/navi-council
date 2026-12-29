@@ -25,7 +25,9 @@ from starlette.concurrency import run_in_threadpool
 import gatekeeper
 from magi_reliability import reliability, choose_panel, uniform_roles, ReliabilityStore
 
-VERSION = '5.1.0'
+import council_jobs
+
+VERSION = '5.2.0-rc1'
 @asynccontextmanager
 async def lifespan(server):
     global http_client
@@ -44,6 +46,7 @@ KEY = os.environ['GEMINI_API_KEY']
 ISSUER = os.environ['OAUTH_ISSUER'].rstrip('/') + '/'
 AUDIENCE = os.environ['OAUTH_AUDIENCE']
 ALLOWED_USER_ID = os.environ['ALLOWED_USER_ID']
+jobs = council_jobs.Jobs(os.getenv('NAVI_JOB_DB'), ALLOWED_USER_ID)
 MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite').strip()
 MODEL_V4 = os.getenv('GEMINI_MODEL_V4', '').strip()
 GROQ_KEY = os.getenv('GROQ_API_KEY', '').strip()
@@ -700,6 +703,10 @@ async def post_model(name, url, *, headers, payload, timeout, counter=None, purp
     # Guard before quota reservation, POST counters, health changes and network I/O.
     gatekeeper_guard('provider', payload=payload, provider=MODEL_REGISTRY[name][0], url=url, model=name)
     check_breaker(name)
+    try:
+        council_jobs.before_post(name)
+    except Exception as exc:
+        raise LocalLimit('Background job stopped or reservation unavailable') from exc
     if name == 'v4':
         daily_reset()
         if v4_used >= V4_DAILY_LIMIT:
@@ -848,7 +855,7 @@ async def call_model(model, payload, mode, is_v4=False, counter=None, no_retry=F
         payload['generationConfig']['thinkingConfig'] = {'thinkingLevel':effort}
         if not strict_output_limit:
             payload['generationConfig']['maxOutputTokens'] = max(8192,payload['generationConfig'].get('maxOutputTokens',0))
-    attempts = 1 if is_v4 or no_retry else 2
+    attempts = 1 if is_v4 or no_retry or council_jobs.in_job() else 2
     started = asyncio.get_running_loop().time()
     def error(message):
         return {'provider':'gemini','model':model,'mode':mode,'error':message,'elapsed_seconds':round(asyncio.get_running_loop().time()-started,2)}
@@ -2340,6 +2347,21 @@ async def dispatch_specialist(question):
 
 @mcp.tool()
 async def consult_gemini(question: str) -> dict:
+    """Navi Council. See [STATUS] for routes. Public async work requires an existing reservation."""
+    return await _consult(question)
+
+
+async def _run_job(question):
+    # A stateless MCP request can close its client before the job completes.
+    async with httpx.AsyncClient() as client:
+        token = navi_chat_http_client.set(client)
+        try:
+            return await _consult(question)
+        finally:
+            navi_chat_http_client.reset(token)
+
+
+async def _consult(question):
     (
         'Navi Council: independent multi-AI review, not Gemini-only. Explicit route required; no implicit Gemini forwarding. [GATEKEEPER_STATUS]/[GATEKEEPER_TEST] local only; no prompt override. '
         '[SPECIALIST_TEST:name] synthetic probe; [SPECIALIST_PUBLIC:name] JSON, public only. Standalone; see STATUS. ' 
@@ -2751,6 +2773,13 @@ async def dispatch_seele(question):
 def status_report():
     result=_status_report_v4()
     result['features']['seele']=seele_status()
+    result['features']['public_jobs']={
+        'configured':bool(jobs.path), 'requires_offline_reservation':True,
+        'submit':'[JOB_SUBMIT] id exact-public-command',
+        'poll':'[JOB_STATUS] id', 'result':'[JOB_RESULT] id [offset]',
+        'stop':'[JOB_STOP] id', 'automatic_retry':False,
+        'result_ttl_seconds':council_jobs.TTL, 'public_only':True,
+    }
     result['features']['gatekeeper']=gatekeeper.status()
     result['operating_policy']['seele_trial_pool']=list(SEELE_POOL)
     return result
@@ -2759,6 +2788,8 @@ def status_report():
 async def dispatch(question: str) -> dict:
     if not isinstance(question,str):
         return {'error':'Question must be text'}
+    if question.startswith('[JOB_'):
+        return jobs.handle(question, _run_job)
     if question.strip().upper()=='[GATEKEEPER_TEST]':
         return gatekeeper.self_test()
     if question.strip().upper()=='[GATEKEEPER_STATUS]':
