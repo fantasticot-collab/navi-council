@@ -30,3 +30,14 @@ store.provision(reservation_id, exact_public_command, deadline_unix_seconds, res
 ## 再現試験
 
 Python 3.12 で依存を導入した隔離環境から python -m unittest -v test_council_jobs を実行。HTTPとモデルはテスト用の代替を使用。実配備前に永続領域、実行主体、共有予約の発行元、停止・失効手順を別途確認する。設定を戻すときは処理中の案件を確認してから受付を停止し、未精算DBを保全する。
+
+## 追加の保管候補（未配備）
+
+Render の一時領域外へ結果を保存するための内部インターフェース。既存の公開コマンドと実サービスからは呼び出さない。実際の Worker のデータベース種別、利用可能枠、認証済みの転送路、予約の出所は別途確認する。新しいサービスや鍵は作成しない。
+
+1. 信頼されたホストで council_archive.snapshot(jobs, key) を実行する。結果が確定して有効なときだけ取得可能。外部送信前に公開区分、機密情報の混入、保存範囲を再確認する。
+2. SQLite 対応 Durable Object 内で privateArchive(ctx.storage, lookup) を構成する。lookup は同じオブジェクト内の独立した予約情報を同期的に読み、key、owner、request、deadline、publicOnly、stopped を返す。受信パケットの転記は禁止。所有者は利用者IDの、request はコマンド全文の SHA-256。deadline は秒、purge_ms はミリ秒。
+3. save(packet) で128 KiBずつ同一トランザクション内に保存し、read(key) で全体のダイジェストと停止状態を再確認する。再取得で推論は行わない。認証・通信の実装は未接続。ハッシュ一致のみで送信元を信用しない。
+4. STOP は予約側で最初に固定し、revoke(key) で本文を消去する。期限切れは読取不可。物理削除にはホストからの purge() が必要で、1回最大16件。再登録を防ぐ行は残す。
+
+Python 3.12 と Node 24 で node --test test_archive.mjs を実行する。テストは使い捨ての Python ジョブから取り出した結果を使い、元DB消失後に別プロセスで照合する。Node の SQLite による互換試験であり、Cloudflare への接続や課金状況を示すものではない。通常経路は python -m unittest -v test_council_jobs で回帰確認する。
