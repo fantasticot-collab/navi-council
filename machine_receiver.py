@@ -29,6 +29,7 @@ def verify(body, signature, secret, now):
     if not isinstance(d,dict) or set(d)!=KEYS or type(d["version"]) is not int or d["version"]!=1: raise Rejected("schema")
     if not all(isinstance(d[k],str) and ID.fullmatch(d[k]) for k in ("grantId","fence")): raise Rejected("identity")
     if type(d["slot"]) is not int or type(d["expiresAt"]) is not int or d["slot"]!=now//1800000 or not now<d["expiresAt"]<=now+120000: raise Rejected("expired or wrong slot")
+    if d["grantId"]!="B-LAB-COUNCIL-01": raise Rejected("wrong grant")
     if d["questionSha"]!=QUESTION_SHA: raise Rejected("task not approved")
     jst_minute=((now//60000)+540)%1440
     if jst_minute+30>720: raise Rejected("outside window")
@@ -49,5 +50,24 @@ async def handle(*, body, signature, secret, enabled, authority, review, clock=l
     try: result=await asyncio.wait_for(review(QUESTION,grant),max(0,(grant["expiresAt"]-clock())/1000))
     except Exception: return 503, {"status":"REVIEW_UNKNOWN"}
     if clock()>=grant["expiresAt"]: return 409, {"status":"EXPIRED_AFTER_REVIEW"}
-    if not isinstance(result,dict) or result.get("status")!="OK" or not isinstance(result.get("text"),str) or not result["text"].strip() or len(result["text"].encode())>48000 or result.get("actualApiCalls")!=1 or not isinstance(result.get("apiEvents"),list) or len(result["apiEvents"])!=1: return 502, {"status":"REVIEW_UNVERIFIED"}
+    if not valid_receipt(result):
+        return 502, {"status":"REVIEW_UNVERIFIED"}
     return 200,{"status":"OK","grantId":grant["grantId"],"slot":grant["slot"],"fence":grant["fence"],"text":result["text"],"apiEvents":result["apiEvents"]}
+
+
+def valid_receipt(result):
+    """Match the fixed lab route's single successful provider event."""
+    if not isinstance(result, dict) or result.get("status") != "OK":
+        return False
+    calls, events, text = (result.get(k) for k in ("actualApiCalls", "apiEvents", "text"))
+    if type(calls) is not int or calls != 1 or not isinstance(events, list) or len(events) != 1:
+        return False
+    event = events[0]
+    expected = {"stage": "stable", "model": "gemini-3.5-flash-lite",
+                "outcome": "http_ok", "http_status": 200, "ok": True}
+    if event != expected or event["ok"] is not True or type(event["http_status"]) is not int:
+        return False
+    try:
+        return isinstance(text, str) and bool(text.strip()) and len(text.encode()) <= 48000
+    except UnicodeEncodeError:
+        return False
